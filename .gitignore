@@ -1,0 +1,11 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Local Arduino tools and build output
+tools/
+build/
+
+# Dump of the Mega's previous program
+backup/

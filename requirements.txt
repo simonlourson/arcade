@@ -1,0 +1,4 @@
+# Installing vgamepad also launches the ViGEmBus driver installer, unless
+# VGAMEPAD_SKIP_VIGEMBUS_INSTALL=true is set or the driver is already there.
+pyserial==3.5
+vgamepad==0.2.0

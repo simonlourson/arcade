@@ -1,0 +1,66 @@
+# Arcade controller
+
+Turns an Arduino Mega 2560 and 24 arcade buttons into two Xbox 360 controllers
+on Windows.
+
+    buttons -> Mega -> USB serial -> controller.py -> ViGEmBus -> games
+
+## Set up a PC
+
+You need 64-bit Windows 10 or 11 and Python 3.12 (3.11 is the minimum). In
+PowerShell, from this folder:
+
+    py -3.12 -m venv .venv
+    .venv\Scripts\python.exe -m pip install -r requirements.txt
+
+The second command also opens the ViGEmBus driver installer if the driver is
+missing. Accept it and the admin prompt. The window may open behind others.
+
+## Run
+
+    .venv\Scripts\python.exe controller.py
+
+Keep it running while you play: the controllers only exist while it is open.
+The Mega is found automatically. Ctrl+C stops it.
+
+To check the wiring, show button presses as text instead. This creates no
+controllers and does not need the driver:
+
+    .venv\Scripts\python.exe controller.py --print
+
+## Wiring
+
+Connect each button between its pin and GND. No resistors are needed.
+
+| Button | Player 1 | Player 2 |
+|--------|----------|----------|
+| UP     | 22       | 23       |
+| DOWN   | 24       | 25       |
+| LEFT   | 26       | 27       |
+| RIGHT  | 28       | 29       |
+| A      | 30       | 31       |
+| B      | 32       | 33       |
+| X      | 34       | 35       |
+| Y      | 36       | 37       |
+| LB     | 38       | 39       |
+| RB     | 40       | 41       |
+| START  | 42       | 43       |
+| BACK   | 44       | 45       |
+
+**The two pins next to 22 and 23 are 5V: never connect a button to them.** GND is
+at the other end of the same connector, next to 52 and 53.
+
+To change the layout, edit `arcade.toml` and restart `controller.py`. The Mega
+does not need to be reprogrammed as long as you stay on pins 22 to 45.
+
+## Files
+
+- `controller.py`: reads the Mega and drives the virtual controllers
+- `arcade.toml`: which pin is which button
+- `arcade_controller/`: the sketch that runs on the Mega
+- `button_test/` and `listen.ps1`: wiring test for any pin. It replaces the
+  sketch on the Mega, so upload `arcade_controller` again afterwards.
+- `test_controller.py`: run with `.venv\Scripts\python.exe -m unittest`
+
+The sketches can be uploaded with the Arduino IDE, with the board set to
+"Arduino Mega or Mega 2560".
