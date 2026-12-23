@@ -20,8 +20,7 @@ def make_player(shift=True):
     masks = {"BACK": BACK, "RB": RB, "A": A}
     config = PlayerConfig(masks, "BACK", {"RB": "RT"}) if shift else PlayerConfig(masks)
     output = FakeOutput()
-    player = controller.Player(config, output)
-    output.sent.clear()  # drop the release sent on start
+    player = controller.Player(config, output, 1)
     return player, output.sent
 
 
@@ -39,7 +38,7 @@ class ConfigTest(unittest.TestCase):
             self.assertIsNone(controller.decode(bad), bad)
 
     def test_default_config(self):
-        _, players, _ = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        players = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).players
         self.assertEqual([len(p.masks) for p in players], [12, 12])
         self.assertEqual(sum(m for p in players for m in p.masks.values()), 0xFFFFFF)
         self.assertEqual(controller.pressed_buttons(1, players[0].masks), {"UP"})
@@ -50,7 +49,7 @@ class ConfigTest(unittest.TestCase):
                                          "LEFT": "LS_LEFT", "RIGHT": "LS_RIGHT"})
 
     def test_shift_section_is_optional(self):
-        _, players, _ = self.load("[player1]\nBACK = 22")
+        players = self.load("[player1]\nBACK = 22").players
         self.assertIsNone(players[0].shift_key)
 
     def test_bad_configs_are_rejected(self):
@@ -118,7 +117,7 @@ class ShiftTest(unittest.TestCase):
         player.reset()
         player.update(0, 1)
         player.flush(1 + TAP_S / 2)
-        self.assertEqual(sent, [set()])
+        self.assertEqual(sent, [])
 
     def test_without_shift_back_is_a_normal_button(self):
         player, sent = make_player(shift=False)
@@ -131,8 +130,17 @@ class ShiftTest(unittest.TestCase):
         players = controller.Players([PlayerConfig({"A": 1}), PlayerConfig({"B": 2})], [one, two])
         for state in (0, 1, 1, 3, 0):
             players.update(state, 0)
-        self.assertEqual(one.sent, [set(), {"A"}, set()])
-        self.assertEqual(two.sent, [set(), {"B"}, set()])
+        self.assertEqual(one.sent, [{"A"}, set()])
+        self.assertEqual(two.sent, [{"B"}, set()])
+
+    def test_reset_releases_only_what_was_pressed(self):
+        player, sent = make_player()
+        player.reset()
+        self.assertEqual(sent, [])
+        player.update(A, 0)
+        player.reset()
+        player.reset()
+        self.assertEqual(sent, [{"A"}, set()])
 
 
 class GameConfigTest(unittest.TestCase):
@@ -140,10 +148,10 @@ class GameConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test.toml"
             path.write_text(text)
-            return controller.load_config(path)[2]
+            return controller.load_config(path).games
 
     def test_default_config_has_cuphead(self):
-        games = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))[2]
+        games = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).games
         cuphead = controller.find_game(games, {"explorer.exe", "cuphead.exe"})
         self.assertEqual((cuphead.name, cuphead.processes), ("Cuphead", ["cuphead.exe"]))
         hold = cuphead.holds[0]
@@ -259,6 +267,92 @@ class HoldTest(unittest.TestCase):
         self.assertEqual(one.sent[-1], set())
 
 
+START1, START2, A1 = 1, 2, 4  # bits of the Mega's state in the swap tests
+
+
+def make_swap(players=(1, 2)):
+    one, two = FakeOutput(), FakeOutput()
+    swaps = []
+    group = controller.Players(
+        [PlayerConfig({"START": START1, "A": A1}), PlayerConfig({"START": START2})],
+        [one, two], controller.SwapConfig("START", 3), swaps.append)
+    if players != (1, 2):
+        rule = controller.HoldRule("A", 2, 1.0, set(players))
+        group.set_game(controller.Game("G", ["g.exe"], [rule]), 0)
+    one.sent.clear()
+    two.sent.clear()
+    return group, one, two, swaps
+
+
+class SwapTest(unittest.TestCase):
+    def test_holding_both_starts_swaps_once(self):
+        group, one, two, swaps = make_swap()
+        both = START1 | START2
+        for t in (0.0, 1.0, 2.9):
+            group.update(both, t)
+        self.assertEqual(swaps, [])
+        group.update(both, 3.0)
+        self.assertEqual(len(swaps), 1)
+        self.assertEqual([p.pad for p in group.players], [2, 1])
+        for t in (4.0, 7.0, 10.0):     # still held: no second swap
+            group.update(both, t)
+        self.assertEqual(len(swaps), 1)
+        # The held STARTs were released on both pads and stay ignored.
+        self.assertEqual((one.sent[-1], two.sent[-1]), (set(), set()))
+        group.update(0, 11.0)
+        group.update(A1, 12.0)         # player 1 now drives pad two
+        self.assertEqual((one.sent[-1], two.sent[-1]), (set(), {"A"}))
+
+    def test_swap_back_after_releasing(self):
+        group, one, two, swaps = make_swap()
+        for state, t in ((START1 | START2, 0), (START1 | START2, 3), (0, 4),
+                         (START1 | START2, 5), (START1 | START2, 8)):
+            group.update(state, t)
+        self.assertEqual(len(swaps), 2)
+        self.assertEqual([p.pad for p in group.players], [1, 2])
+
+    def test_one_start_or_a_short_hold_does_not_swap(self):
+        group, one, two, swaps = make_swap()
+        for state, t in ((START1, 0), (START1, 5), (START1 | START2, 6),
+                         (START2, 8), (START1 | START2, 8.5), (START1 | START2, 11)):
+            group.update(state, t)
+        self.assertEqual(swaps, [])
+        self.assertEqual(one.sent[-1], {"START"})  # START still works normally
+
+    def test_losing_the_board_cancels_the_hold(self):
+        group, _, _, swaps = make_swap()
+        group.update(START1 | START2, 0)
+        group.reset()
+        group.update(START1 | START2, 3)
+        self.assertEqual(swaps, [])
+
+    def test_player_macros_follow_the_pad(self):
+        group, one, two, swaps = make_swap(players=(1,))
+        for state, t in ((START1 | START2, 0), (START1 | START2, 3), (0, 4)):
+            group.update(state, t)
+        for t in (5.0, 5.2):            # two quick presses of A, now on pad two
+            group.update(A1, t)
+            group.update(0, t + 0.1)
+        self.assertEqual(two.sent[-1], set())  # the pad 1 rule does not apply
+
+    def test_config(self):
+        swap = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).swap
+        self.assertEqual((swap.button, swap.seconds, swap.sound), ("START", 3, True))
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "swap.wav").write_bytes(b"")
+            pins = "[player1]\nSTART = 22\n[player2]\nSTART = 23\n"
+            def load(text):
+                Path(folder, "a.toml").write_text(pins + text)
+                return controller.load_config(Path(folder, "a.toml")).swap
+            self.assertIsNone(load(""))
+            self.assertEqual(load('[swap]\nsound = "swap.wav"').sound, Path(folder, "swap.wav"))
+            self.assertEqual(load("[swap]\nsound = false\nseconds = 1.5").seconds, 1.5)
+            for bad in ('[swap]\nbutton = "A"', "[swap]\nseconds = 0", '[swap]\nsound = "no.wav"',
+                        "[swap]\nsound = 1", "[swap]\nspeed = 1"):
+                with self.assertRaises(ValueError, msg=bad):
+                    load(bad)
+
+
 class GameDetectorTest(unittest.TestCase):
     def test_real_running_programs(self):
         running = controller.running_programs()
@@ -312,14 +406,14 @@ class GamepadOutputTest(unittest.TestCase):
         self.assertEqual(self.send(set()), (set(), (0, 0), (0, 0)))
 
     def test_shifted_directions_move_the_stick(self):
-        _, configs, _ = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        configs = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).players
         pad = FakeOutput()
-        player = controller.Player(configs[0], pad)
+        player = controller.Player(configs[0], pad, 1)
         up, back = configs[0].masks["UP"], configs[0].masks["BACK"]
         for state, now in ((up, 0), (0, 1), (back, 2), (back | up, 3), (back, 4), (0, 5)):
             player.update(state, now)
         player.flush(10)
-        self.assertEqual(pad.sent, [set(), {"UP"}, set(), {"LS_UP"}, set()])
+        self.assertEqual(pad.sent, [{"UP"}, set(), {"LS_UP"}, set()])
 
 
 if __name__ == "__main__":

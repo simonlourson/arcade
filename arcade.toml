@@ -20,6 +20,15 @@
 # Uncomment to force a port instead of finding the Mega automatically.
 # port = "COM8"
 
+# Holding `button` on both sides for `seconds` swaps the gamepads: each side
+# then drives the other's. sound = true plays a Windows sound, false none, or
+# give a .wav file next to this one, like sound = "swap.wav". Remove the
+# section to turn swapping off.
+[swap]
+button = "START"
+seconds = 3
+sound = true
+
 [player1]  # even pins
 UP = 22
 DOWN = 24

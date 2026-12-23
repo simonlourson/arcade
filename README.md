@@ -65,6 +65,16 @@ The shift key and the shifted buttons are set in the `[player1.shift]` and
 `[player2.shift]` sections of `arcade.toml`. Remove a section to make BACK a
 normal button again.
 
+## Swapping sides
+
+Hold START on both sides for 3 seconds to swap the controllers: each side then
+drives the other side's gamepad, and a sound plays. Do it again to swap back.
+Restarting `controller.py` also undoes it. The game sees START during those
+3 seconds, so it may pause.
+
+The button, the time and the sound are set in the `[swap]` section of
+`arcade.toml`.
+
 ## Game macros
 
 `controller.py` checks which programs are running and can change the controls

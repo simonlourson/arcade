@@ -134,8 +134,41 @@ def load_games(tables):
     return games
 
 
+class SwapConfig:
+    """Holding `button` on both sides for `seconds` swaps the gamepads."""
+
+    def __init__(self, button="START", seconds=3, sound=True):
+        self.button = button
+        self.seconds = seconds
+        self.sound = sound  # True: a Windows sound, False: none, or a .wav path
+
+
+def load_swap(table, players, folder):
+    check_keys("swap", table, ("button", "seconds", "sound"))
+    swap = SwapConfig(**table)
+    if not all(swap.button in p.masks for p in players):
+        raise ValueError("swap.button: must be wired for both players")
+    if type(swap.seconds) not in (int, float) or swap.seconds <= 0:
+        raise ValueError("swap.seconds: must be a number above 0")
+    if isinstance(swap.sound, str):
+        swap.sound = folder / swap.sound
+        if not swap.sound.is_file():
+            raise ValueError(f"swap.sound: file not found: {swap.sound}")
+    elif not isinstance(swap.sound, bool):
+        raise ValueError('swap.sound: must be true, false or a file like "swap.wav"')
+    return swap
+
+
+class Config:
+    def __init__(self, port, players, games, swap):
+        self.port = port        # forced serial port, or None to find the Mega
+        self.players = players  # [PlayerConfig] for players 1 and 2
+        self.games = games      # [Game]
+        self.swap = swap        # SwapConfig, or None to disable swapping
+
+
 def load_config(path):
-    """Return (port or None, [PlayerConfig for each player], [Game])."""
+    path = Path(path)
     with open(path, "rb") as file:
         config = tomllib.load(file)
     players, used = [], {}
@@ -156,7 +189,10 @@ def load_config(path):
             players.append(PlayerConfig(masks))
         else:
             players.append(PlayerConfig(masks, *load_shift(player, shift, masks)))
-    return config.get("port"), players, load_games(config.get("game", []))
+    swap = config.get("swap")
+    if swap is not None:
+        swap = load_swap(swap, players, path.parent)
+    return Config(config.get("port"), players, load_games(config.get("game", [])), swap)
 
 
 def pressed_buttons(state, masks):
@@ -230,10 +266,12 @@ class Player:
     key sends it as a short tap, unless it shifted a button in the meantime.
     """
 
-    def __init__(self, config, output):
+    def __init__(self, config, output, pad):
         self.config = config
         self.output = output
+        self.pad = pad        # number of the gamepad this player drives
         self.rules = []       # HoldRules of the game being played
+        self.sent = set()     # buttons the gamepad has now
         self.reset()
 
     def set_rules(self, rules, now):
@@ -242,6 +280,12 @@ class Player:
         self.holds = [Hold(rule) for rule in rules]
         self.flush(now)
 
+    def ignore_held(self):
+        """Ignore the buttons held now until they are released."""
+        self.sending = {}
+        self.shift_used = True  # no shift key tap on release
+        self.tap_until = 0.0
+
     def reset(self):
         """Forget everything: used when the board is lost."""
         self.holds = [Hold(rule) for rule in self.rules]
@@ -249,8 +293,9 @@ class Player:
         self.sending = {}     # physical button -> button sent for it
         self.shift_used = False
         self.tap_until = 0.0
-        self.sent = set()
-        self.output.send(set())
+        if self.sent:
+            self.output.send(set())
+            self.sent = set()
 
     def update(self, state, now):
         held = pressed_buttons(state, self.config.masks)
@@ -286,29 +331,67 @@ class Player:
 
 
 class Players:
-    def __init__(self, configs, outputs):
-        self.players = [Player(c, o) for c, o in zip(configs, outputs)]
+    def __init__(self, configs, outputs, swap=None, on_swap=None):
+        self.players = [Player(c, o, pad)
+                        for pad, (c, o) in enumerate(zip(configs, outputs), 1)]
         self.game = None
+        self.swap = swap          # SwapConfig or None
+        self.on_swap = on_swap    # called after a swap, e.g. to play a sound
+        self.swap_since = None    # when both swap buttons were pressed
+        self.swap_armed = True    # False until both are released after a swap
+
+    def rules_for(self, pad):
+        return [r for r in self.game.holds if pad in r.players] if self.game else []
 
     def set_game(self, game, now):
         """Use a game's rules, or none. Returns True if the game changed."""
         if game is self.game:
             return False
         self.game = game
-        for number, player in enumerate(self.players, 1):
-            rules = [r for r in game.holds if number in r.players] if game else []
-            player.set_rules(rules, now)
+        for player in self.players:
+            player.set_rules(self.rules_for(player.pad), now)
         return True
 
     def update(self, state, now):
         for player in self.players:
             player.update(state, now)
+        self.check_swap(state, now)
+
+    def check_swap(self, state, now):
+        if self.swap is None or len(self.players) != 2:
+            return
+        if not all(state & p.config.masks[self.swap.button] for p in self.players):
+            self.swap_since = None
+            self.swap_armed = True
+        elif not self.swap_armed:
+            pass
+        elif self.swap_since is None:
+            self.swap_since = now
+        elif now - self.swap_since >= self.swap.seconds:
+            self.swap_since = None
+            self.swap_armed = False
+            self.swap_pads(now)
+
+    def swap_pads(self, now):
+        """Each player now drives the other's gamepad."""
+        for player in self.players:
+            player.output.send(set())
+        one, two = self.players
+        one.output, two.output = two.output, one.output
+        one.pad, two.pad = two.pad, one.pad
+        for player in self.players:
+            player.ignore_held()
+            player.sent = set()
+            player.set_rules(self.rules_for(player.pad), now)
+        if self.on_swap:
+            self.on_swap(self.players)
 
     def flush(self, now):
         for player in self.players:
             player.flush(now)
 
     def reset(self):
+        self.swap_since = None
         for player in self.players:
             player.reset()
 
@@ -381,6 +464,26 @@ def read_board(port, players, detector):
                 players.flush(now)
 
 
+def play_sound(sound):
+    import winsound
+    try:
+        if sound is True:
+            winsound.PlaySound("SystemExclamation", winsound.SND_ALIAS | winsound.SND_ASYNC)
+        elif sound:
+            flags = winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT
+            winsound.PlaySound(str(sound), flags)
+    except RuntimeError as error:
+        print(f"Could not play the sound: {error}", flush=True)
+
+
+def announce_swap(sound):
+    def on_swap(players):
+        pads = ", ".join(f"player {n} drives pad {p.pad}" for n, p in enumerate(players, 1))
+        print(f"Swapped: {pads}", flush=True)
+        play_sound(sound)
+    return on_swap
+
+
 def make_outputs(print_only):
     if print_only:
         return [PrintOutput(1), PrintOutput(2)]
@@ -400,17 +503,18 @@ def main():
     args = parser.parse_args()
 
     try:
-        fixed_port, configs, games = load_config(args.config)
+        config = load_config(args.config)
     except (OSError, ValueError) as error:
         sys.exit(f"Problem in {args.config}: {error}")
-    players = Players(configs, make_outputs(args.print_only))
-    detector = GameDetector(games)
-    if games:
+    on_swap = announce_swap(config.swap.sound) if config.swap else None
+    players = Players(config.players, make_outputs(args.print_only), config.swap, on_swap)
+    detector = GameDetector(config.games)
+    if config.games:
         detector.start()
 
     last_problem = None
     while True:
-        port = fixed_port or find_port()
+        port = config.port or find_port()
         try:
             if port is None:
                 raise serial.SerialException("Mega not found, waiting for it")
