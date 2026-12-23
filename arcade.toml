@@ -1,6 +1,13 @@
 # Which Mega pin (22 to 45) drives which Xbox button.
 # Buttons: UP DOWN LEFT RIGHT A B X Y LB RB LT RT START BACK LS RS GUIDE
+# LS and RS are the stick clicks. LS_UP LS_DOWN LS_LEFT LS_RIGHT push the left
+# stick fully in that direction.
 # Restart controller.py after a change.
+#
+# [playerN.shift] makes one button a shift key, like the IPAC's: holding it
+# changes what the listed buttons send. On its own, the shift key is sent when
+# released, unless it changed another button meanwhile. Remove the section to
+# make it a normal button again.
 
 # Uncomment to force a port instead of finding the Mega automatically.
 # port = "COM8"
@@ -19,6 +26,15 @@ RB = 40
 START = 42
 BACK = 44
 
+[player1.shift]
+key = "BACK"
+LB = "LT"
+RB = "RT"
+UP = "LS_UP"
+DOWN = "LS_DOWN"
+LEFT = "LS_LEFT"
+RIGHT = "LS_RIGHT"
+
 [player2]  # odd pins
 UP = 23
 DOWN = 25
@@ -32,3 +48,12 @@ LB = 39
 RB = 41
 START = 43
 BACK = 45
+
+[player2.shift]
+key = "BACK"
+LB = "LT"
+RB = "RT"
+UP = "LS_UP"
+DOWN = "LS_DOWN"
+LEFT = "LS_LEFT"
+RIGHT = "LS_RIGHT"

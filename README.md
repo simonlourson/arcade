@@ -53,6 +53,18 @@ at the other end of the same connector, next to 52 and 53.
 To change the layout, edit `arcade.toml` and restart `controller.py`. The Mega
 does not need to be reprogrammed as long as you stay on pins 22 to 45.
 
+## Shift key
+
+Like on an I-PAC, BACK works as a shift key: hold it and press RB to send RT,
+or LB to send LT. The directions move the left analog stick instead of the
+D-pad while BACK is held. BACK alone is sent when you release it, as a short tap,
+unless it shifted another button in the meantime. Buttons without a shifted
+value work normally while BACK is held.
+
+The shift key and the shifted buttons are set in the `[player1.shift]` and
+`[player2.shift]` sections of `arcade.toml`. Remove a section to make BACK a
+normal button again.
+
 ## Files
 
 - `controller.py`: reads the Mega and drives the virtual controllers
