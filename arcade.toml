@@ -8,6 +8,14 @@
 # changes what the listed buttons send. On its own, the shift key is sent when
 # released, unless it changed another button meanwhile. Remove the section to
 # make it a normal button again.
+#
+# [[game]] sections change the controls while a game is running. A game is
+# detected by its program name, as shown in the Task Manager's Details tab.
+#
+# [[game.hold]] locks a button down: press it `taps` times within `seconds`
+# and the gamepad keeps it held until you press it again. It applies to both
+# players unless you add players = [1] or players = [2]. `button` is the button
+# the gamepad sends, so a shifted one like "RT" works too.
 
 # Uncomment to force a port instead of finding the Mega automatically.
 # port = "COM8"
@@ -57,3 +65,12 @@ UP = "LS_UP"
 DOWN = "LS_DOWN"
 LEFT = "LS_LEFT"
 RIGHT = "LS_RIGHT"
+
+[[game]]
+name = "Cuphead"
+process = "Cuphead.exe"
+
+[[game.hold]]  # five quick presses of fire keep it firing
+button = "X"
+taps = 5
+seconds = 1.5

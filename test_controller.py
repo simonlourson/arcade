@@ -39,7 +39,7 @@ class ConfigTest(unittest.TestCase):
             self.assertIsNone(controller.decode(bad), bad)
 
     def test_default_config(self):
-        _, players = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        _, players, _ = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
         self.assertEqual([len(p.masks) for p in players], [12, 12])
         self.assertEqual(sum(m for p in players for m in p.masks.values()), 0xFFFFFF)
         self.assertEqual(controller.pressed_buttons(1, players[0].masks), {"UP"})
@@ -50,7 +50,7 @@ class ConfigTest(unittest.TestCase):
                                          "LEFT": "LS_LEFT", "RIGHT": "LS_RIGHT"})
 
     def test_shift_section_is_optional(self):
-        _, players = self.load("[player1]\nBACK = 22")
+        _, players, _ = self.load("[player1]\nBACK = 22")
         self.assertIsNone(players[0].shift_key)
 
     def test_bad_configs_are_rejected(self):
@@ -135,6 +135,138 @@ class ShiftTest(unittest.TestCase):
         self.assertEqual(two.sent, [set(), {"B"}, set()])
 
 
+class GameConfigTest(unittest.TestCase):
+    def load(self, text):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.toml"
+            path.write_text(text)
+            return controller.load_config(path)[2]
+
+    def test_default_config_has_cuphead(self):
+        games = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))[2]
+        cuphead = controller.find_game(games, {"explorer.exe", "cuphead.exe"})
+        self.assertEqual((cuphead.name, cuphead.processes), ("Cuphead", ["cuphead.exe"]))
+        hold = cuphead.holds[0]
+        self.assertEqual((hold.button, hold.taps, hold.seconds, hold.players), ("X", 5, 1.5, {1, 2}))
+
+    def test_games_are_optional(self):
+        self.assertEqual(self.load("[player1]\nA = 22"), [])
+
+    def test_several_programs_and_one_player(self):
+        games = self.load('[[game]]\nname = "G"\nprocess = ["A.exe", "B.EXE"]\n'
+                          '[[game.hold]]\nbutton = "RT"\ntaps = 2\nseconds = 1\nplayers = [2]')
+        self.assertEqual(games[0].processes, ["a.exe", "b.exe"])
+        self.assertEqual(games[0].holds[0].players, {2})
+        self.assertIs(controller.find_game(games, {"b.exe"}), games[0])
+        self.assertIsNone(controller.find_game(games, {"c.exe"}))
+
+    def test_bad_games_are_rejected(self):
+        game = '[[game]]\nname = "G"\nprocess = "G.exe"\n'
+        hold = game + '[[game.hold]]\nbutton = "X"\ntaps = 5\nseconds = 1.5\n'
+        for text in ('[game]\nname = "G"\nprocess = "G.exe"',     # one bracket
+                     '[[game]]\nprocess = "G.exe"',                # no name
+                     '[[game]]\nname = "G"',                       # no process
+                     game + 'speed = 2',                           # unknown setting
+                     game + '[game.hold]\nbutton = "X"',           # one bracket
+                     hold.replace('"X"', '"FIRE"'),
+                     hold.replace("taps = 5", "taps = 1"),
+                     hold.replace("taps = 5", "taps = 2.5"),
+                     hold.replace("seconds = 1.5", "seconds = 0"),
+                     hold + "players = [3]",
+                     hold + "turbo = true"):
+            with self.assertRaises(ValueError, msg=text):
+                self.load(text)
+
+
+def make_hold_player(players=(1, 2), seconds=1.0):
+    rule = controller.HoldRule("X", 3, seconds, set(players))
+    game = controller.Game("G", ["g.exe"], [rule])
+    outputs = [FakeOutput(), FakeOutput()]
+    group = controller.Players([PlayerConfig({"X": 1, "BACK": 2}, "BACK", {"X": "RT"}),
+                                PlayerConfig({"X": 4})], outputs)
+    group.set_game(game, 0)
+    for output in outputs:
+        output.sent.clear()
+    return group, outputs, game
+
+
+def presses(group, times, state=1):
+    for t in times:
+        group.update(state, t)
+        group.update(0, t + 0.05)
+
+
+class HoldTest(unittest.TestCase):
+    def test_quick_presses_lock_until_pressed_again(self):
+        group, (one, _), _ = make_hold_player()
+        presses(group, (0.0, 0.2, 0.4))
+        self.assertEqual(one.sent, [{"X"}, set(), {"X"}, set(), {"X"}])  # still held
+        group.update(0, 5)
+        self.assertEqual(one.sent[-1], {"X"})
+        group.update(1, 6)       # press again: unlocked, but held by the finger
+        group.update(0, 6.05)
+        self.assertEqual(one.sent[-1], set())
+        self.assertEqual(len(one.sent), 6)
+
+    def test_slow_presses_do_not_lock(self):
+        group, (one, _), _ = make_hold_player()
+        presses(group, (0.0, 0.6, 1.2, 1.8))
+        self.assertEqual(one.sent[-1], set())
+
+    def test_unlocking_press_does_not_count_towards_a_new_lock(self):
+        group, (one, _), _ = make_hold_player()
+        presses(group, (0.0, 0.1, 0.2))        # lock
+        presses(group, (0.3, 0.4))             # unlock, then 1 press
+        self.assertEqual(one.sent[-1], set())
+        presses(group, (0.5, 0.6))             # presses 2 and 3: lock again
+        self.assertEqual(one.sent[-1], {"X"})
+
+    def test_players_count_separately(self):
+        group, (one, two), _ = make_hold_player()
+        presses(group, (0.0, 0.1), state=1)
+        presses(group, (0.2,), state=4)
+        self.assertEqual((one.sent[-1], two.sent[-1]), (set(), set()))
+        presses(group, (0.3, 0.4), state=4)
+        self.assertEqual((one.sent[-1], two.sent[-1]), (set(), {"X"}))
+
+    def test_rule_limited_to_one_player(self):
+        group, (one, two), _ = make_hold_player(players=(2,))
+        presses(group, (0.0, 0.1, 0.2))
+        self.assertEqual(one.sent[-1], set())
+
+    def test_rule_uses_the_shifted_button(self):
+        group, (one, _), _ = make_hold_player()
+        # X pressed with BACK held sends RT, so it does not count as X.
+        for t in (0.0, 0.1, 0.2):
+            group.update(2 | 1, t)
+            group.update(2, t + 0.05)
+        self.assertEqual(one.sent[-1], set())
+
+    def test_leaving_the_game_releases(self):
+        group, (one, _), game = make_hold_player()
+        presses(group, (0.0, 0.1, 0.2))
+        self.assertFalse(group.set_game(game, 1))  # same game: nothing changes
+        self.assertTrue(group.set_game(None, 1))
+        self.assertEqual(one.sent[-1], set())
+        presses(group, (2.0, 2.1, 2.2))
+        self.assertEqual(one.sent[-1], set())
+
+    def test_losing_the_board_releases(self):
+        group, (one, _), _ = make_hold_player()
+        presses(group, (0.0, 0.1, 0.2))
+        group.reset()
+        group.update(0, 1)
+        self.assertEqual(one.sent[-1], set())
+
+
+class GameDetectorTest(unittest.TestCase):
+    def test_real_running_programs(self):
+        running = controller.running_programs()
+        self.assertIn("python.exe", running)
+        game = controller.Game("Me", ["Python.exe".lower()], [])
+        self.assertIs(controller.find_game([game], running), game)
+
+
 class FakePad:
     def reset(self):
         self.buttons, self.triggers, self.stick = set(), (0, 0), (0, 0)
@@ -180,7 +312,7 @@ class GamepadOutputTest(unittest.TestCase):
         self.assertEqual(self.send(set()), (set(), (0, 0), (0, 0)))
 
     def test_shifted_directions_move_the_stick(self):
-        _, configs = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        _, configs, _ = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
         pad = FakeOutput()
         player = controller.Player(configs[0], pad)
         up, back = configs[0].masks["UP"], configs[0].masks["BACK"]

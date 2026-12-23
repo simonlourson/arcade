@@ -65,6 +65,16 @@ The shift key and the shifted buttons are set in the `[player1.shift]` and
 `[player2.shift]` sections of `arcade.toml`. Remove a section to make BACK a
 normal button again.
 
+## Game macros
+
+`controller.py` checks which programs are running and can change the controls
+for specific games. For now there is one kind of macro: pressing a button
+several times quickly keeps it held, until you press it again. In Cuphead,
+pressing fire (X) 5 times within 1.5 seconds keeps it firing.
+
+Games and macros are set in `[[game]]` sections at the end of `arcade.toml`,
+where comments explain the settings. Restart `controller.py` after a change.
+
 ## Files
 
 - `controller.py`: reads the Mega and drives the virtual controllers

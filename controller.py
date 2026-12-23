@@ -6,10 +6,13 @@
 import argparse
 import re
 import sys
+import threading
 import time
 import tomllib
+from collections import deque
 from pathlib import Path
 
+import psutil
 import serial
 from serial.tools import list_ports
 
@@ -19,6 +22,7 @@ FIRST_PIN, LAST_PIN = 22, 45
 SILENCE_S = 0.5  # the Mega sends every 0.1 s; after this, release everything
 RETRY_S = 1.0
 TAP_S = 0.1      # how long a shift key is held when sent on its own
+GAME_CHECK_S = 2.0  # how often the running programs are checked
 
 XUSB_NAMES = {
     "UP": "DPAD_UP", "DOWN": "DPAD_DOWN", "LEFT": "DPAD_LEFT", "RIGHT": "DPAD_RIGHT",
@@ -70,8 +74,68 @@ def load_shift(player, table, masks):
     return shift_key, shifted
 
 
+class HoldRule:
+    """Pressing button `taps` times within `seconds` keeps it held."""
+
+    def __init__(self, button, taps, seconds, players):
+        self.button, self.taps, self.seconds, self.players = button, taps, seconds, players
+
+
+class Game:
+    def __init__(self, name, processes, holds):
+        self.name = name
+        self.processes = processes  # lower-case program names, e.g. "cuphead.exe"
+        self.holds = holds
+
+
+def check_keys(where, table, allowed):
+    unknown = set(table) - set(allowed)
+    if unknown:
+        raise ValueError(f"{where}: unknown setting {', '.join(sorted(unknown))}")
+
+
+def load_hold(where, table):
+    check_keys(where, table, ("button", "taps", "seconds", "players"))
+    button = table.get("button")
+    if not isinstance(button, str) or not is_button(button):
+        raise ValueError(f"{where}.button: unknown button {button!r}")
+    taps = table.get("taps")
+    if type(taps) is not int or taps < 2:
+        raise ValueError(f"{where}.taps: must be a whole number, at least 2")
+    seconds = table.get("seconds")
+    if type(seconds) not in (int, float) or seconds <= 0:
+        raise ValueError(f"{where}.seconds: must be a number above 0")
+    players = table.get("players", [1, 2])
+    if not isinstance(players, list) or not players or not set(players) <= {1, 2}:
+        raise ValueError(f"{where}.players: must be [1], [2] or [1, 2]")
+    return HoldRule(button, taps, seconds, set(players))
+
+
+def load_games(tables):
+    if not isinstance(tables, list):
+        raise ValueError("games must be written [[game]], with two brackets")
+    games = []
+    for number, table in enumerate(tables, 1):
+        name = table.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"game {number}: needs a name")
+        check_keys(name, table, ("name", "process", "hold"))
+        processes = table.get("process")
+        if isinstance(processes, str):
+            processes = [processes]
+        if (not isinstance(processes, list) or not processes
+                or not all(isinstance(p, str) and p for p in processes)):
+            raise ValueError(f"{name}.process: must be a program name, like \"Game.exe\"")
+        holds = table.get("hold", [])
+        if not isinstance(holds, list):
+            raise ValueError(f"{name}.hold: must be written [[game.hold]], with two brackets")
+        holds = [load_hold(f"{name}.hold {i}", h) for i, h in enumerate(holds, 1)]
+        games.append(Game(name, [p.lower() for p in processes], holds))
+    return games
+
+
 def load_config(path):
-    """Return (port or None, [PlayerConfig for each player])."""
+    """Return (port or None, [PlayerConfig for each player], [Game])."""
     with open(path, "rb") as file:
         config = tomllib.load(file)
     players, used = [], {}
@@ -92,7 +156,7 @@ def load_config(path):
             players.append(PlayerConfig(masks))
         else:
             players.append(PlayerConfig(masks, *load_shift(player, shift, masks)))
-    return config.get("port"), players
+    return config.get("port"), players, load_games(config.get("game", []))
 
 
 def pressed_buttons(state, masks):
@@ -130,6 +194,34 @@ class GamepadOutput:
         self.pad.update()
 
 
+class Hold:
+    """Applies a HoldRule: after enough quick presses the button stays held,
+    until it is pressed again."""
+
+    def __init__(self, rule):
+        self.rule = rule
+        self.presses = deque()
+        self.locked = False
+        self.was_down = False
+
+    def apply(self, buttons, now):
+        button = self.rule.button
+        down = button in buttons
+        if down and not self.was_down:
+            if self.locked:
+                self.locked = False
+                self.presses.clear()
+            else:
+                self.presses.append(now)
+                while now - self.presses[0] > self.rule.seconds:
+                    self.presses.popleft()
+                if len(self.presses) >= self.rule.taps:
+                    self.locked = True
+                    self.presses.clear()
+        self.was_down = down
+        return buttons | {button} if self.locked else buttons
+
+
 class Player:
     """Turns one player's physical buttons into the buttons their pad sends.
 
@@ -141,10 +233,18 @@ class Player:
     def __init__(self, config, output):
         self.config = config
         self.output = output
+        self.rules = []       # HoldRules of the game being played
         self.reset()
+
+    def set_rules(self, rules, now):
+        """Switch to another game's rules, releasing any held button."""
+        self.rules = rules
+        self.holds = [Hold(rule) for rule in rules]
+        self.flush(now)
 
     def reset(self):
         """Forget everything: used when the board is lost."""
+        self.holds = [Hold(rule) for rule in self.rules]
         self.held = set()     # physical buttons down
         self.sending = {}     # physical button -> button sent for it
         self.shift_used = False
@@ -178,6 +278,8 @@ class Player:
         buttons = set(self.sending.values())
         if now < self.tap_until:
             buttons.add(self.config.shift_key)
+        for hold in self.holds:
+            buttons = hold.apply(buttons, now)
         if buttons != self.sent:
             self.output.send(buttons)
             self.sent = buttons
@@ -186,6 +288,17 @@ class Player:
 class Players:
     def __init__(self, configs, outputs):
         self.players = [Player(c, o) for c, o in zip(configs, outputs)]
+        self.game = None
+
+    def set_game(self, game, now):
+        """Use a game's rules, or none. Returns True if the game changed."""
+        if game is self.game:
+            return False
+        self.game = game
+        for number, player in enumerate(self.players, 1):
+            rules = [r for r in game.holds if number in r.players] if game else []
+            player.set_rules(rules, now)
+        return True
 
     def update(self, state, now):
         for player in self.players:
@@ -200,6 +313,41 @@ class Players:
             player.reset()
 
 
+def find_game(games, running):
+    """Return the first game whose program is in `running`, or None."""
+    for game in games:
+        if any(process in running for process in game.processes):
+            return game
+    return None
+
+
+def running_programs():
+    return {p.info["name"].lower() for p in psutil.process_iter(["name"]) if p.info["name"]}
+
+
+class GameDetector(threading.Thread):
+    """Checks in the background which configured game is running."""
+
+    def __init__(self, games, list_programs=running_programs):
+        super().__init__(daemon=True)
+        self.games = games
+        self.list_programs = list_programs
+        self.game = None
+
+    def run(self):
+        while True:
+            try:
+                self.game = find_game(self.games, self.list_programs())
+            except Exception as error:  # keep the controllers working regardless
+                print(f"Could not check the running programs: {error}", flush=True)
+            time.sleep(GAME_CHECK_S)
+
+
+def follow_game(players, detector, now):
+    if players.set_game(detector.game, now):
+        print(f"Game: {detector.game.name if detector.game else 'none detected'}", flush=True)
+
+
 def find_port():
     for port in list_ports.comports():
         if (port.vid, port.pid) == MEGA_USB_ID:
@@ -207,7 +355,7 @@ def find_port():
     return None
 
 
-def read_board(port, players):
+def read_board(port, players, detector):
     """Forward messages until the board is unplugged (SerialException)."""
     # A short timeout, so a shift key tap ends on time between messages.
     with serial.Serial(port, BAUD, timeout=0.01) as board:
@@ -229,6 +377,7 @@ def read_board(port, players):
                     players.reset()
                     lost = True
             else:
+                follow_game(players, detector, now)
                 players.flush(now)
 
 
@@ -251,10 +400,13 @@ def main():
     args = parser.parse_args()
 
     try:
-        fixed_port, configs = load_config(args.config)
+        fixed_port, configs, games = load_config(args.config)
     except (OSError, ValueError) as error:
         sys.exit(f"Problem in {args.config}: {error}")
     players = Players(configs, make_outputs(args.print_only))
+    detector = GameDetector(games)
+    if games:
+        detector.start()
 
     last_problem = None
     while True:
@@ -263,7 +415,7 @@ def main():
             if port is None:
                 raise serial.SerialException("Mega not found, waiting for it")
             last_problem = None
-            read_board(port, players)
+            read_board(port, players, detector)
         except serial.SerialException as error:
             players.reset()
             if str(error) != last_problem:
