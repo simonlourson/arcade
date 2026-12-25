@@ -35,9 +35,9 @@ DOWN = 24
 LEFT = 26
 RIGHT = 28
 A = 30
-B = 32
-X = 34
-Y = 36
+B = 36
+X = 32
+Y = 34
 LB = 38
 RB = 40
 START = 42
@@ -80,6 +80,6 @@ name = "Cuphead"
 process = "Cuphead.exe"
 
 [[game.hold]]  # five quick presses of fire keep it firing
-button = "X"
+button = "Y"
 taps = 5
 seconds = 1.5
