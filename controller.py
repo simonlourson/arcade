@@ -81,11 +81,20 @@ class HoldRule:
         self.button, self.taps, self.seconds, self.players = button, taps, seconds, players
 
 
+class RemapRule:
+    """Makes the gamepad send another button in place of each listed one."""
+
+    def __init__(self, buttons, players):
+        self.buttons = buttons  # {button it would send: button it sends instead}
+        self.players = players  # {1, 2}: the gamepads it applies to
+
+
 class Game:
-    def __init__(self, name, processes, holds):
+    def __init__(self, name, processes, holds, remaps=()):
         self.name = name
         self.processes = processes  # lower-case program names, e.g. "cuphead.exe"
         self.holds = holds
+        self.remaps = list(remaps)
 
 
 def check_keys(where, table, allowed):
@@ -105,10 +114,41 @@ def load_hold(where, table):
     seconds = table.get("seconds")
     if type(seconds) not in (int, float) or seconds <= 0:
         raise ValueError(f"{where}.seconds: must be a number above 0")
+    return HoldRule(button, taps, seconds, load_players(where, table))
+
+
+def load_players(where, table):
     players = table.get("players", [1, 2])
     if not isinstance(players, list) or not players or not set(players) <= {1, 2}:
         raise ValueError(f"{where}.players: must be [1], [2] or [1, 2]")
-    return HoldRule(button, taps, seconds, set(players))
+    return set(players)
+
+
+def load_remap(where, table):
+    buttons = {}
+    for button, value in table.items():
+        if button == "players":
+            continue
+        if not is_button(button):
+            raise ValueError(f"{where}: unknown button {button}")
+        if not isinstance(value, str) or not is_button(value):
+            raise ValueError(f"{where}.{button}: unknown button {value!r}")
+        buttons[button] = value
+    if not buttons:
+        raise ValueError(f"{where}: lists no buttons to remap")
+    return RemapRule(buttons, load_players(where, table))
+
+
+def check_remaps(name, remaps):
+    for pad in (1, 2):
+        seen = set()
+        for remap in remaps:
+            if pad in remap.players:
+                twice = seen & set(remap.buttons)
+                if twice:
+                    raise ValueError(f"{name}.remap: {', '.join(sorted(twice))} "
+                                     f"remapped twice for player {pad}")
+                seen |= set(remap.buttons)
 
 
 def load_games(tables):
@@ -119,7 +159,7 @@ def load_games(tables):
         name = table.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError(f"game {number}: needs a name")
-        check_keys(name, table, ("name", "process", "hold"))
+        check_keys(name, table, ("name", "process", "hold", "remap"))
         processes = table.get("process")
         if isinstance(processes, str):
             processes = [processes]
@@ -130,7 +170,12 @@ def load_games(tables):
         if not isinstance(holds, list):
             raise ValueError(f"{name}.hold: must be written [[game.hold]], with two brackets")
         holds = [load_hold(f"{name}.hold {i}", h) for i, h in enumerate(holds, 1)]
-        games.append(Game(name, [p.lower() for p in processes], holds))
+        remaps = table.get("remap", [])
+        if not isinstance(remaps, list):
+            raise ValueError(f"{name}.remap: must be written [[game.remap]], with two brackets")
+        remaps = [load_remap(f"{name}.remap {i}", r) for i, r in enumerate(remaps, 1)]
+        check_remaps(name, remaps)
+        games.append(Game(name, [p.lower() for p in processes], holds, remaps))
     return games
 
 
@@ -271,12 +316,18 @@ class Player:
         self.output = output
         self.pad = pad        # number of the gamepad this player drives
         self.rules = []       # HoldRules of the game being played
+        self.remap = {}       # {button: button sent instead} for that game
         self.sent = set()     # buttons the gamepad has now
         self.reset()
 
-    def set_rules(self, rules, now):
+    def set_rules(self, rules, now, remap=None):
         """Switch to another game's rules, releasing any held button."""
         self.rules = rules
+        remap = remap or {}
+        if remap != self.remap:
+            # A held button would turn into another one: ignore it until released.
+            self.ignore_held()
+        self.remap = remap
         self.holds = [Hold(rule) for rule in rules]
         self.flush(now)
 
@@ -323,6 +374,8 @@ class Player:
         buttons = set(self.sending.values())
         if now < self.tap_until:
             buttons.add(self.config.shift_key)
+        # Each button is remapped once: with LB = "LT" and RB = "LB", RB sends LB.
+        buttons = {self.remap.get(button, button) for button in buttons}
         for hold in self.holds:
             buttons = hold.apply(buttons, now)
         if buttons != self.sent:
@@ -343,13 +396,20 @@ class Players:
     def rules_for(self, pad):
         return [r for r in self.game.holds if pad in r.players] if self.game else []
 
+    def remap_for(self, pad):
+        remap = {}
+        for rule in self.game.remaps if self.game else []:
+            if pad in rule.players:
+                remap.update(rule.buttons)
+        return remap
+
     def set_game(self, game, now):
         """Use a game's rules, or none. Returns True if the game changed."""
         if game is self.game:
             return False
         self.game = game
         for player in self.players:
-            player.set_rules(self.rules_for(player.pad), now)
+            player.set_rules(self.rules_for(player.pad), now, self.remap_for(player.pad))
         return True
 
     def update(self, state, now):
@@ -382,7 +442,7 @@ class Players:
         for player in self.players:
             player.ignore_held()
             player.sent = set()
-            player.set_rules(self.rules_for(player.pad), now)
+            player.set_rules(self.rules_for(player.pad), now, self.remap_for(player.pad))
         if self.on_swap:
             self.on_swap(self.players)
 

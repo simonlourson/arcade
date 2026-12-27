@@ -16,6 +16,12 @@
 # and the gamepad keeps it held until you press it again. It applies to both
 # players unless you add players = [1] or players = [2]. `button` is the button
 # the gamepad sends, so a shifted one like "RT" works too.
+#
+# [[game.remap]] makes the gamepad send other buttons: X = "Y" sends Y where
+# X would have been sent. It applies after the shift key, so LT = "RB" changes
+# what the shifted LB sends. Each button is remapped once: with LB = "LT" and
+# RB = "LB", RB sends LB, not LT. It applies to both players unless you add
+# players = [1] or players = [2]. [[game.hold]] names the remapped button.
 
 # Uncomment to force a port instead of finding the Mega automatically.
 # port = "COM8"
@@ -58,9 +64,9 @@ DOWN = 25
 LEFT = 27
 RIGHT = 29
 A = 31
-B = 33
-X = 35
-Y = 37
+B = 37
+X = 33
+Y = 35
 LB = 39
 RB = 41
 START = 43
@@ -81,5 +87,23 @@ process = "Cuphead.exe"
 
 [[game.hold]]  # five quick presses of fire keep it firing
 button = "Y"
+taps = 5
+seconds = 1.5
+
+[[game]]
+name = "Kingdom Two Crowns"
+process = "KingdomTwoCrowns.exe"
+
+[[game.remap]]
+LB = "LT"
+RB = "LB"
+
+[[game.hold]]
+button = "LEFT"
+taps = 5
+seconds = 1.5
+
+[[game.hold]]
+button = "RIGHT"
 taps = 5
 seconds = 1.5

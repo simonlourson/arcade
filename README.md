@@ -78,9 +78,12 @@ The button, the time and the sound are set in the `[swap]` section of
 ## Game macros
 
 `controller.py` checks which programs are running and can change the controls
-for specific games. For now there is one kind of macro: pressing a button
+for specific games. One kind of macro: pressing a button
 several times quickly keeps it held, until you press it again. In Cuphead,
-pressing fire (X) 5 times within 1.5 seconds keeps it firing.
+pressing fire (Y) 5 times within 1.5 seconds keeps it firing.
+
+A game can also remap buttons. In Kingdom Two Crowns, LB sends LT and RB sends
+LB.
 
 Games and macros are set in `[[game]]` sections at the end of `arcade.toml`,
 where comments explain the settings. Restart `controller.py` after a change.

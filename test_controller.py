@@ -155,7 +155,22 @@ class GameConfigTest(unittest.TestCase):
         cuphead = controller.find_game(games, {"explorer.exe", "cuphead.exe"})
         self.assertEqual((cuphead.name, cuphead.processes), ("Cuphead", ["cuphead.exe"]))
         hold = cuphead.holds[0]
-        self.assertEqual((hold.button, hold.taps, hold.seconds, hold.players), ("X", 5, 1.5, {1, 2}))
+        self.assertEqual((hold.button, hold.taps, hold.seconds, hold.players), ("Y", 5, 1.5, {1, 2}))
+
+    def test_default_config_has_kingdom(self):
+        games = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).games
+        kingdom = controller.find_game(games, {"kingdomtwocrowns.exe"})
+        self.assertEqual(kingdom.name, "Kingdom Two Crowns")
+        remap = kingdom.remaps[0]
+        self.assertEqual((remap.buttons, remap.players), ({"LB": "LT", "RB": "LB"}, {1, 2}))
+
+    def test_remaps(self):
+        games = self.load('[[game]]\nname = "G"\nprocess = "G.exe"\n'
+                          '[[game.remap]]\nX = "Y"\n'
+                          '[[game.remap]]\nA = "B"\nplayers = [2]\n'
+                          '[[game.remap]]\nA = "LT"\nplayers = [1]')
+        self.assertEqual([(r.buttons, r.players) for r in games[0].remaps],
+                         [({"X": "Y"}, {1, 2}), ({"A": "B"}, {2}), ({"A": "LT"}, {1})])
 
     def test_games_are_optional(self):
         self.assertEqual(self.load("[player1]\nA = 22"), [])
@@ -181,7 +196,14 @@ class GameConfigTest(unittest.TestCase):
                      hold.replace("taps = 5", "taps = 2.5"),
                      hold.replace("seconds = 1.5", "seconds = 0"),
                      hold + "players = [3]",
-                     hold + "turbo = true"):
+                     hold + "turbo = true",
+                     game + '[game.remap]\nX = "Y"',          # one bracket
+                     game + '[[game.remap]]\nFIRE = "Y"',
+                     game + '[[game.remap]]\nX = "FIRE"',
+                     game + '[[game.remap]]\nX = 3',
+                     game + '[[game.remap]]\nplayers = [1]',  # no buttons
+                     game + '[[game.remap]]\nX = "Y"\nplayers = [3]',
+                     game + '[[game.remap]]\nX = "Y"\n[[game.remap]]\nX = "A"\nplayers = [2]'):
             with self.assertRaises(ValueError, msg=text):
                 self.load(text)
 
@@ -265,6 +287,79 @@ class HoldTest(unittest.TestCase):
         group.reset()
         group.update(0, 1)
         self.assertEqual(one.sent[-1], set())
+
+
+LB1, RB1, BACK1 = 1, 2, 4  # bits of the Mega's state in the remap tests
+
+
+def make_remap(remaps, holds=()):
+    outputs = [FakeOutput(), FakeOutput()]
+    group = controller.Players(
+        [PlayerConfig({"LB": LB1, "RB": RB1, "BACK": BACK1}, "BACK", {"RB": "RT"}),
+         PlayerConfig({"LB": 8, "RB": 16})], outputs)
+    group.set_game(controller.Game("G", ["g.exe"], list(holds), remaps), 0)
+    for output in outputs:
+        output.sent.clear()
+    return group, outputs
+
+
+class RemapTest(unittest.TestCase):
+    KINGDOM = controller.RemapRule({"LB": "LT", "RB": "LB"}, {1, 2})
+
+    def test_each_button_is_remapped_once(self):
+        group, (one, two) = make_remap([self.KINGDOM])
+        group.update(LB1, 0)
+        self.assertEqual(one.sent[-1], {"LT"})
+        group.update(RB1, 0.1)
+        self.assertEqual(one.sent[-1], {"LB"})   # not LT
+        group.update(LB1 | RB1, 0.2)
+        self.assertEqual(one.sent[-1], {"LT", "LB"})
+        group.update(8 | 16, 0.3)
+        self.assertEqual(two.sent[-1], {"LT", "LB"})
+
+    def test_shifted_buttons_are_remapped_after_shift(self):
+        group, (one, _) = make_remap([controller.RemapRule({"RT": "A", "RB": "X"}, {1})])
+        group.update(BACK1, 0)
+        group.update(BACK1 | RB1, 0.05)
+        self.assertEqual(one.sent[-1], {"A"})
+        group.update(0, 0.1)
+        group.update(RB1, 0.2)
+        self.assertEqual(one.sent[-1], {"X"})
+
+    def test_rule_limited_to_one_player(self):
+        group, (one, two) = make_remap([controller.RemapRule({"LB": "Y"}, {2})])
+        group.update(LB1 | 8, 0)
+        self.assertEqual((one.sent[-1], two.sent[-1]), ({"LB"}, {"Y"}))
+
+    def test_hold_uses_the_remapped_button(self):
+        hold = controller.HoldRule("LT", 2, 1.0, {1, 2})
+        group, (one, _) = make_remap([self.KINGDOM], [hold])
+        for t in (0.0, 0.2):
+            group.update(LB1, t)
+            group.update(0, t + 0.1)
+        self.assertEqual(one.sent[-1], {"LT"})
+
+    def test_leaving_the_game_restores_the_buttons(self):
+        group, (one, _) = make_remap([self.KINGDOM])
+        group.update(LB1, 0)
+        group.set_game(None, 0.1)
+        self.assertEqual(one.sent[-1], set())  # LT is released, not kept
+        group.update(0, 0.2)
+        group.update(LB1, 0.3)
+        self.assertEqual(one.sent[-1], {"LB"})
+
+    def test_remap_follows_the_pad_after_a_swap(self):
+        swap = controller.SwapConfig("LB", 3)
+        outputs = [FakeOutput(), FakeOutput()]
+        group = controller.Players([PlayerConfig({"LB": LB1, "RB": RB1}),
+                                    PlayerConfig({"LB": 8, "RB": 16})], outputs, swap)
+        group.set_game(controller.Game("G", ["g.exe"], [],
+                                       [controller.RemapRule({"RB": "A"}, {1})]), 0)
+        for state, t in ((LB1 | 8, 0), (LB1 | 8, 3), (0, 4)):
+            group.update(state, t)
+        group.update(RB1 | 16, 5)          # player 1 now drives pad two
+        self.assertEqual(outputs[1].sent[-1], {"RB"})
+        self.assertEqual(outputs[0].sent[-1], {"A"})
 
 
 START1, START2, A1 = 1, 2, 4  # bits of the Mega's state in the swap tests
