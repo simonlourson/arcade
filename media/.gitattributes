@@ -1,0 +1,2 @@
+# Windows line endings would stop the script from running in the container
+*.sh text eol=lf
