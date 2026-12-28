@@ -75,10 +75,13 @@ def load_shift(player, table, masks):
 
 
 class HoldRule:
-    """Pressing button `taps` times within `seconds` keeps it held."""
+    """Pressing `press` `taps` times within `seconds` keeps `button` held,
+    until one of the `until` buttons is pressed."""
 
-    def __init__(self, button, taps, seconds, players):
+    def __init__(self, button, taps, seconds, players, press=None, until=()):
         self.button, self.taps, self.seconds, self.players = button, taps, seconds, players
+        self.press = press or button
+        self.until = set(until) or {self.press}
 
 
 class RemapRule:
@@ -104,17 +107,25 @@ def check_keys(where, table, allowed):
 
 
 def load_hold(where, table):
-    check_keys(where, table, ("button", "taps", "seconds", "players"))
+    check_keys(where, table, ("button", "press", "until", "taps", "seconds", "players"))
     button = table.get("button")
-    if not isinstance(button, str) or not is_button(button):
-        raise ValueError(f"{where}.button: unknown button {button!r}")
+    press = table.get("press", button)
+    until = table.get("until", press)
+    if not isinstance(until, list):
+        until = [until]
+    if not until:
+        raise ValueError(f"{where}.until: lists no buttons")
+    for key, value in [("button", button), ("press", press)] + [("until", u) for u in until]:
+        if not isinstance(value, str) or not is_button(value):
+            raise ValueError(f"{where}.{key}: unknown button {value!r}")
     taps = table.get("taps")
-    if type(taps) is not int or taps < 2:
-        raise ValueError(f"{where}.taps: must be a whole number, at least 2")
-    seconds = table.get("seconds")
+    if type(taps) is not int or taps < 1:
+        raise ValueError(f"{where}.taps: must be a whole number, at least 1")
+    # A single press needs no time limit.
+    seconds = table.get("seconds", 1 if taps == 1 else None)
     if type(seconds) not in (int, float) or seconds <= 0:
         raise ValueError(f"{where}.seconds: must be a number above 0")
-    return HoldRule(button, taps, seconds, load_players(where, table))
+    return HoldRule(button, taps, seconds, load_players(where, table), press, until)
 
 
 def load_players(where, table):
@@ -276,31 +287,28 @@ class GamepadOutput:
 
 
 class Hold:
-    """Applies a HoldRule: after enough quick presses the button stays held,
-    until it is pressed again."""
+    """Follows a HoldRule: says whether its button is being kept held."""
 
     def __init__(self, rule):
         self.rule = rule
         self.presses = deque()
         self.locked = False
-        self.was_down = False
+        self.before = set()
 
-    def apply(self, buttons, now):
-        button = self.rule.button
-        down = button in buttons
-        if down and not self.was_down:
-            if self.locked:
+    def update(self, buttons, now):
+        new = buttons - self.before
+        self.before = set(buttons)
+        if self.locked:
+            if new & self.rule.until:
                 self.locked = False
+        elif self.rule.press in new:
+            self.presses.append(now)
+            while now - self.presses[0] > self.rule.seconds:
+                self.presses.popleft()
+            if len(self.presses) >= self.rule.taps:
+                self.locked = True
                 self.presses.clear()
-            else:
-                self.presses.append(now)
-                while now - self.presses[0] > self.rule.seconds:
-                    self.presses.popleft()
-                if len(self.presses) >= self.rule.taps:
-                    self.locked = True
-                    self.presses.clear()
-        self.was_down = down
-        return buttons | {button} if self.locked else buttons
+        return self.locked
 
 
 class Player:
@@ -376,8 +384,8 @@ class Player:
             buttons.add(self.config.shift_key)
         # Each button is remapped once: with LB = "LT" and RB = "LB", RB sends LB.
         buttons = {self.remap.get(button, button) for button in buttons}
-        for hold in self.holds:
-            buttons = hold.apply(buttons, now)
+        # Every rule sees the real presses, not what other rules keep held.
+        buttons |= {hold.rule.button for hold in self.holds if hold.update(buttons, now)}
         if buttons != self.sent:
             self.output.send(buttons)
             self.sent = buttons

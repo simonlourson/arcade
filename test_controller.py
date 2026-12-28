@@ -157,12 +157,21 @@ class GameConfigTest(unittest.TestCase):
         hold = cuphead.holds[0]
         self.assertEqual((hold.button, hold.taps, hold.seconds, hold.players), ("Y", 5, 1.5, {1, 2}))
 
+    def test_default_config_has_raptor(self):
+        games = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).games
+        raptor = controller.find_game(games, {"raptor.exe"})
+        hold = raptor.holds[0]
+        self.assertEqual((hold.button, hold.taps, hold.seconds, hold.players), ("A", 5, 1.5, {1, 2}))
+
     def test_default_config_has_kingdom(self):
         games = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).games
         kingdom = controller.find_game(games, {"kingdomtwocrowns.exe"})
         self.assertEqual(kingdom.name, "Kingdom Two Crowns")
         remap = kingdom.remaps[0]
         self.assertEqual((remap.buttons, remap.players), ({"LB": "LT", "RB": "LB"}, {1, 2}))
+        self.assertEqual([(h.button, h.press, h.until, h.taps) for h in kingdom.holds],
+                         [("LEFT", "LS_LEFT", {"RIGHT", "LS_RIGHT"}, 1),
+                          ("RIGHT", "LS_RIGHT", {"LEFT", "LS_LEFT"}, 1)])
 
     def test_remaps(self):
         games = self.load('[[game]]\nname = "G"\nprocess = "G.exe"\n'
@@ -192,7 +201,11 @@ class GameConfigTest(unittest.TestCase):
                      game + 'speed = 2',                           # unknown setting
                      game + '[game.hold]\nbutton = "X"',           # one bracket
                      hold.replace('"X"', '"FIRE"'),
-                     hold.replace("taps = 5", "taps = 1"),
+                     hold.replace("taps = 5", "taps = 0"),
+                     hold.replace("seconds = 1.5\n", ""),
+                     hold + 'press = "FIRE"',
+                     hold + 'until = ["FIRE"]',
+                     hold + "until = []",
                      hold.replace("taps = 5", "taps = 2.5"),
                      hold.replace("seconds = 1.5", "seconds = 0"),
                      hold + "players = [3]",
@@ -287,6 +300,42 @@ class HoldTest(unittest.TestCase):
         group.reset()
         group.update(0, 1)
         self.assertEqual(one.sent[-1], set())
+
+
+class KingdomHoldTest(unittest.TestCase):
+    def setUp(self):
+        config = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        self.masks = config.players[0].masks
+        outputs = [FakeOutput(), FakeOutput()]
+        self.group = controller.Players(config.players, outputs)
+        self.group.set_game(controller.find_game(config.games, {"kingdomtwocrowns.exe"}), 0)
+        self.sent = outputs[0].sent
+
+    def press(self, *buttons):
+        """Press these together, then release them. Returns what stays held."""
+        self.group.update(sum(self.masks[b] for b in buttons), 1)
+        self.group.update(0, 1)
+        self.group.flush(10)
+        return self.sent[-1]
+
+    def test_shifted_direction_holds_until_the_other_one(self):
+        self.assertEqual(self.press("BACK", "LEFT"), {"LEFT"})
+        self.assertEqual(self.press("LEFT"), {"LEFT"})
+        self.assertEqual(self.press("BACK", "LEFT"), {"LEFT"})
+        self.assertEqual(self.press("RIGHT"), set())
+        self.assertEqual(self.press("BACK", "RIGHT"), {"RIGHT"})
+        self.assertEqual(self.press("LEFT"), set())
+
+    def test_shifted_other_direction_turns_around(self):
+        self.press("BACK", "LEFT")
+        self.assertEqual(self.press("BACK", "RIGHT"), {"RIGHT"})
+        self.assertEqual(self.press("BACK", "LEFT"), {"LEFT"})
+
+    def test_plain_direction_does_not_hold(self):
+        self.press("BACK", "LEFT")
+        self.press("RIGHT")
+        for _ in range(6):
+            self.assertEqual(self.press("LEFT"), set())
 
 
 LB1, RB1, BACK1 = 1, 2, 4  # bits of the Mega's state in the remap tests

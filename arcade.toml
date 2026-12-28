@@ -16,6 +16,9 @@
 # and the gamepad keeps it held until you press it again. It applies to both
 # players unless you add players = [1] or players = [2]. `button` is the button
 # the gamepad sends, so a shifted one like "RT" works too.
+# press = "LS_LEFT" counts the presses of another button than the one held.
+# until = ["RIGHT"] releases on these buttons, instead of pressing `press` again.
+# With taps = 1, `seconds` is not needed.
 #
 # [[game.remap]] makes the gamepad send other buttons: X = "Y" sends Y where
 # X would have been sent. It applies after the shift key, so LT = "RB" changes
@@ -91,6 +94,15 @@ taps = 5
 seconds = 1.5
 
 [[game]]
+name = "Raptor: Call of the Shadows"
+process = "Raptor.exe"
+
+[[game.hold]]  # five quick presses of A keep it held
+button = "A"
+taps = 5
+seconds = 1.5
+
+[[game]]
 name = "Kingdom Two Crowns"
 process = "KingdomTwoCrowns.exe"
 
@@ -98,12 +110,14 @@ process = "KingdomTwoCrowns.exe"
 LB = "LT"
 RB = "LB"
 
-[[game.hold]]
+[[game.hold]]  # BACK + left once keeps walking left, until right is pressed
 button = "LEFT"
-taps = 5
-seconds = 1.5
+press = "LS_LEFT"
+until = ["RIGHT", "LS_RIGHT"]
+taps = 1
 
-[[game.hold]]
+[[game.hold]]  # the same to the right
 button = "RIGHT"
-taps = 5
-seconds = 1.5
+press = "LS_RIGHT"
+until = ["LEFT", "LS_LEFT"]
+taps = 1
