@@ -1,2 +1,3 @@
 # Contains the Transmission password
 media.env
+.env

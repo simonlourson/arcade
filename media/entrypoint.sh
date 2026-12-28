@@ -8,10 +8,23 @@ if [ -z "${TRANSMISSION_USER:-}" ] || [ -z "${TRANSMISSION_PASS:-}" ]; then
     exit 1
 fi
 
-if ! mkdir -p /config/transmission /media/downloads /media/incomplete; then
+if ! mkdir -p /config/transmission /media/downloads /media/incomplete \
+        /media/shows /media/movies; then
     echo "Cannot write to /config or /media: check the -v options" >&2
     exit 1
 fi
+
+# Have Transmission run organize.py when a torrent finishes. It has no command
+# line option for this, so it goes in its settings.
+python3 - /config/transmission/settings.json <<'EOF' || exit 1
+import json, pathlib, sys
+
+path = pathlib.Path(sys.argv[1])
+settings = json.loads(path.read_text()) if path.exists() else {}
+settings["script-torrent-done-enabled"] = True
+settings["script-torrent-done-filename"] = "/organize.py"
+path.write_text(json.dumps(settings, indent=4))
+EOF
 
 stopping=0
 trap 'stopping=1' TERM INT

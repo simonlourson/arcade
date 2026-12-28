@@ -2,10 +2,10 @@
 FROM jellyfin/jellyfin:12.4
 
 RUN apt-get update \
- && apt-get install --no-install-recommends --yes ca-certificates transmission-daemon \
+ && apt-get install --no-install-recommends --yes ca-certificates python3 transmission-daemon \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --chmod=755 entrypoint.sh /entrypoint.sh
+COPY --chmod=755 entrypoint.sh organize.py /
 
 # Neither program needs root. The base image makes /config and /cache writable.
 ENV HOME=/config
