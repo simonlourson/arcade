@@ -1,0 +1,14 @@
+# Extra guide details for the [[game]] sections of arcade.toml, matched by name.
+# steam = 268910          use this Steam app, instead of searching by name
+# logo = "assets/x.png"   use this file (path from guide/), instead of Steam
+# labels = { Y = "firing" } what a button does in the game
+
+["Cuphead"]
+labels = { Y = "firing" }
+
+["Raptor: Call of the Shadows"]
+steam = 336060  # 2015 Edition; 358360 is the 1994 Classic Edition
+labels = { A = "firing" }
+
+["Kingdom Two Crowns"]
+labels = { LEFT = "walking left", RIGHT = "walking right" }

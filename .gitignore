@@ -9,3 +9,7 @@ build/
 
 # Dump of the Mega's previous program
 backup/
+
+# Built user guide and downloaded game logos
+guide/out/
+guide/cache/

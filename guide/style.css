@@ -1,0 +1,41 @@
+/* Colour of the chrome rim around the buttons. */
+:root { --rim: #838383; }
+@page { size: A4; margin: 10mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font: 10.5pt/1.35 "Segoe UI", Arial, sans-serif; color: #1c1c1c; }
+.page { width: 190mm; margin: 0 auto; }
+.page + .page { break-before: page; }
+.marquee { display: block; width: 100%; margin-bottom: 3mm; border: 1mm solid #222; border-radius: 4mm; }
+h2 { font-size: 12.5pt; margin: 2mm 0 1mm; }
+h2.section { margin-top: 7mm; }
+p { margin: 0 0 1mm; }
+small { display: block; font-size: 8.5pt; color: #555; }
+.icon { height: 5.5mm; vertical-align: middle; }
+small .icon, .stick small .icon { height: 4.5mm; margin: 0 1mm; }
+/* Bumpers are wide and flat: at full height they dwarf the triggers. */
+.icon[alt="LB"], .icon[alt="RB"] { height: 2.75mm; }
+small .icon[alt="LB"], small .icon[alt="RB"] { height: 2.25mm; }
+.panel { border: 1mm solid; border-radius: 4mm; padding: 0 5mm 2mm; margin-bottom: 3mm; }
+.deck { display: flex; align-items: center; justify-content: space-between; }
+.stick { width: 55mm; text-align: center; }
+.stick .icon { height: 6mm; margin-left: 1mm; }
+.ball { width: 22mm; height: 22mm; border-radius: 50%; margin: 0 auto 5mm; box-shadow: 0 0 0 3mm #222; }
+.row { display: flex; }
+.slot { width: 34mm; text-align: center; margin-bottom: 1.5mm; }
+.cap { width: 15mm; height: 15mm; border-radius: 50%; margin: 0 auto .5mm; display: flex;
+       align-items: center; justify-content: center; border: .8mm solid var(--rim); }
+.cap span { width: 10mm; height: 10mm; border-radius: 50%; background: #fff; display: flex;
+            align-items: center; justify-content: center; }
+.cap .icon { height: 8mm; max-width: 9mm; }
+.menu { justify-content: center; margin-top: 2mm; border-top: .3mm dashed #999; padding-top: 2mm; }
+.menu .cap { width: 12mm; height: 12mm; }
+.menu .cap span { width: 8.5mm; height: 8.5mm; }
+.menu .cap .icon { height: 6.5mm; }
+.combos { columns: 3; margin: 1mm 0; padding: 0; list-style: none; }
+.combos li { margin-bottom: 1mm; }
+article { border: .4mm solid #bbb; border-radius: 3mm; overflow: hidden; margin-bottom: 6mm; break-inside: avoid; }
+article header { border-bottom: .4mm solid #ddd; height: 36mm; display: flex; align-items: center; justify-content: center; }
+article header img { width: 130mm; height: 32mm; object-fit: contain; }
+article header span { color: #1c1c1c; font-size: 22pt; font-weight: bold; }
+article ul { font-size: 12pt; margin: 3mm 0; }
+article li { margin-bottom: 2mm; }

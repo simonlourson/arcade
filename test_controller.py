@@ -42,10 +42,11 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual([len(p.masks) for p in players], [12, 12])
         self.assertEqual(sum(m for p in players for m in p.masks.values()), 0xFFFFFF)
         self.assertEqual(controller.pressed_buttons(1, players[0].masks), {"UP"})
-        self.assertEqual(controller.pressed_buttons(1 << 23, players[1].masks), {"BACK"})
+        self.assertEqual(controller.pressed_buttons(1 << 23, players[1].masks), {"START"})
         for p in players:
             self.assertEqual(p.shift_key, "BACK")
-            self.assertEqual(p.shifted, {"LB": "LT", "RB": "RT", "UP": "LS_UP", "DOWN": "LS_DOWN",
+            self.assertEqual(p.shifted, {"LB": "LT", "RB": "RT", "X": "LS", "Y": "RS", "START": "GUIDE",
+                                         "UP": "LS_UP", "DOWN": "LS_DOWN",
                                          "LEFT": "LS_LEFT", "RIGHT": "LS_RIGHT"})
 
     def test_shift_section_is_optional(self):

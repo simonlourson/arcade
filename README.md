@@ -39,13 +39,13 @@ Connect each button between its pin and GND. No resistors are needed.
 | LEFT   | 26       | 27       |
 | RIGHT  | 28       | 29       |
 | A      | 30       | 31       |
-| B      | 32       | 33       |
-| X      | 34       | 35       |
-| Y      | 36       | 37       |
+| B      | 36       | 37       |
+| X      | 32       | 33       |
+| Y      | 34       | 35       |
 | LB     | 38       | 39       |
 | RB     | 40       | 41       |
-| START  | 42       | 43       |
-| BACK   | 44       | 45       |
+| START  | 44       | 45       |
+| BACK   | 42       | 43       |
 
 **The two pins next to 22 and 23 are 5V: never connect a button to them.** GND is
 at the other end of the same connector, next to 52 and 53.
@@ -56,7 +56,8 @@ does not need to be reprogrammed as long as you stay on pins 22 to 45.
 ## Shift key
 
 Like on an I-PAC, BACK works as a shift key: hold it and press RB to send RT,
-or LB to send LT. The directions move the left analog stick instead of the
+or LB to send LT. X sends a left stick click (LS) and Y a right stick click
+(RS). START sends the Xbox guide button. The directions move the left analog stick instead of the
 D-pad while BACK is held. BACK alone is sent when you release it, as a short tap,
 unless it shifted another button in the meantime. Buttons without a shifted
 value work normally while BACK is held.
@@ -101,3 +102,15 @@ where comments explain the settings. Restart `controller.py` after a change.
 
 The sketches can be uploaded with the Arduino IDE, with the board set to
 "Arduino Mega or Mega 2560".
+
+## Printable user guide
+
+    .venv\Scripts\python.exe guide\build.py
+
+writes `guide\out\guide.pdf`: two A4 pages with the cabinet layout and the game
+macros, read from `arcade.toml`. Print it in colour at 100% scale. Run it again
+after changing a control. It needs Edge, and internet access the first time to
+download the game logos from Steam. Extra details per game (what a button does,
+Steam ID, logo) are in `guide/games.toml`, the artwork sources in
+`guide/assets/SOURCES.md`, and the cabinet's button positions at the top of
+`guide/build.py`.

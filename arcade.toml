@@ -49,13 +49,16 @@ X = 32
 Y = 34
 LB = 38
 RB = 40
-START = 42
-BACK = 44
+START = 44
+BACK = 42
 
 [player1.shift]
 key = "BACK"
 LB = "LT"
 RB = "RT"
+X = "LS"
+Y = "RS"
+START = "GUIDE"
 UP = "LS_UP"
 DOWN = "LS_DOWN"
 LEFT = "LS_LEFT"
@@ -72,13 +75,16 @@ X = 33
 Y = 35
 LB = 39
 RB = 41
-START = 43
-BACK = 45
+START = 45
+BACK = 43
 
 [player2.shift]
 key = "BACK"
 LB = "LT"
 RB = "RT"
+X = "LS"
+Y = "RS"
+START = "GUIDE"
 UP = "LS_UP"
 DOWN = "LS_DOWN"
 LEFT = "LS_LEFT"
