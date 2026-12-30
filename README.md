@@ -69,7 +69,7 @@ normal button again.
 ## Swapping sides
 
 Hold START on both sides for 3 seconds to swap the controllers: each side then
-drives the other side's gamepad, and a sound plays. Do it again to swap back.
+drives the other side's gamepad, and a voice announces it. Do it again to swap back.
 Restarting `controller.py` also undoes it. The game sees START during those
 3 seconds, so it may pause.
 
@@ -86,9 +86,13 @@ the Shadows does the same with A.
 
 A game can also remap or disable buttons. In Kingdom Two Crowns, LB sends LT and RB sends
 LB. BACK + left, pressed once, keeps LEFT held until you press right (with or
-without BACK), and the same the other way round. Player 1 has no down.
+without BACK), and the same the other way round.
 In Blasphemous, BACK + stick is the right analog stick.
 In Overcooked, the stick moves the analog stick, and BACK + stick is the D-pad.
+
+A game can have two modes, shared by both players. It starts in mode 1, and a
+voice says when the mode changes. In Kingdom Two Crowns, BACK + down on either
+side switches between mode 1, for the menus, and mode 2, where down does nothing.
 
 Games and macros are set in `[[game]]` sections at the end of `arcade.toml`,
 where comments explain the settings. Restart `controller.py` after a change.
@@ -97,6 +101,7 @@ where comments explain the settings. Restart `controller.py` after a change.
 
 - `controller.py`: reads the Mega and drives the virtual controllers
 - `arcade.toml`: which pin is which button
+- `sounds/`: the spoken announcements
 - `arcade_controller/`: the sketch that runs on the Mega
 - `button_test/` and `listen.ps1`: wiring test for any pin. It replaces the
   sketch on the Mega, so upload `arcade_controller` again afterwards.
@@ -111,7 +116,8 @@ The sketches can be uploaded with the Arduino IDE, with the board set to
 
 writes `guide\out\guide.pdf`: two A4 pages with the cabinet layout and the game
 macros, read from `arcade.toml`. Print it in colour at 100% scale. Run it again
-after changing a control. It needs Edge, and internet access the first time to
+after changing a control. `guide = false` on a remap or hold in `arcade.toml`
+leaves it out. It needs Edge, and internet access the first time to
 download the game logos from Steam. Extra details per game (what a button does,
 Steam ID, logo) are in `guide/games.toml`, the artwork sources in
 `guide/assets/SOURCES.md`, and the cabinet's button positions at the top of

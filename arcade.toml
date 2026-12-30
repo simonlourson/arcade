@@ -26,18 +26,30 @@
 # RB = "LB", RB sends LB, not LT. It applies to both players unless you add
 # players = [1] or players = [2]. [[game.hold]] names the remapped button.
 # X = "NONE" disables a button.
+#
+# guide = false in a [[game.remap]] or [[game.hold]] leaves it out of the printed
+# user guide, for changes the player does not notice. A game with nothing left to
+# show gets no card.
+#
+# [game.mode] gives a game two modes, shared by both players. It starts in mode
+# 1, and pressing `toggle` on either side switches to the other one. A
+# [[game.remap]] with mode = 1 or mode = 2 only applies in that mode. `toggle`
+# names the button before any remap, and is not sent to the game.
 
 # Uncomment to force a port instead of finding the Mega automatically.
 # port = "COM8"
 
 # Holding `button` on both sides for `seconds` swaps the gamepads: each side
 # then drives the other's. sound = true plays a Windows sound, false none, or
-# give a .wav file next to this one, like sound = "swap.wav". Remove the
-# section to turn swapping off.
+# give a .wav file, relative to this folder. Remove the section to turn
+# swapping off.
 [swap]
 button = "START"
 seconds = 3
-sound = true
+sound = "sounds/swap.wav"
+
+[mode]  # played when a game's mode changes, see [game.mode] above
+sound = "sounds/mode.wav"
 
 [player1]  # even pins
 UP = 22
@@ -113,14 +125,16 @@ seconds = 1.5
 name = "Kingdom Two Crowns"
 process = "KingdomTwoCrowns.exe"
 
+[game.mode]  # BACK + down: mode 1 for the menus, mode 2 to play
+toggle = "LS_DOWN"
+
 [[game.remap]]
 LB = "LT"
 RB = "LB"
 
-[[game.remap]]  # player 1 has no down, with or without BACK
+[[game.remap]]  # no down while playing
 DOWN = "NONE"
-LS_DOWN = "NONE"
-players = [1]
+mode = 2
 
 [[game.hold]]  # BACK + left once keeps walking left, until right is pressed
 button = "LEFT"
@@ -139,6 +153,7 @@ name = "Overcooked"
 process = "Overcooked.exe"
 
 [[game.remap]]  # the stick is the analog stick, and BACK + stick the D-pad
+guide = false
 UP = "LS_UP"
 DOWN = "LS_DOWN"
 LEFT = "LS_LEFT"

@@ -94,9 +94,18 @@ def hold_text(rule, player, remap, labels):
 
 def game_lines(game, player, labels):
     remap, lines = {}, []
+    if game.toggle:
+        lines.append(f"{press_html(game.toggle, player, {})} switches between mode 1 "
+                     "(at the start) and mode 2")
     for rule in game.remaps:
-        remap.update(rule.buttons)
-        who = f" (player {min(rule.players)} only)" if len(rule.players) == 1 else ""
+        notes = [f"player {min(rule.players)} only"] if len(rule.players) == 1 else []
+        if rule.mode:
+            notes.append(f"mode {rule.mode}")
+        else:
+            remap.update(rule.buttons)
+        if not rule.guide:
+            continue
+        who = f" ({', '.join(notes)})" if notes else ""
         buttons = dict(rule.buttons)
         # The stick and D-pad trading places is one line, not eight.
         if all(buttons.get(d) == f"LS_{d}" and buttons.get(f"LS_{d}") == d for d in DIRECTIONS):
@@ -115,7 +124,7 @@ def game_lines(game, player, labels):
                 del buttons[f"LS_{d}"]
         lines += [f"{icon(old)} does nothing{who}" if new == "NONE" else
                   f"{icon(old)} now sends {icon(new)}{who}" for old, new in buttons.items()]
-    return lines + [hold_text(r, player, remap, labels) for r in game.holds]
+    return lines + [hold_text(r, player, remap, labels) for r in game.holds if r.guide]
 
 
 def fetch(url):
@@ -201,10 +210,13 @@ def page_html(config, extras):
     cards = ""
     for game in config.games:
         extra = extras.get(game.name, {})
+        items = game_lines(game, one, extra.get("labels", {}))
+        if not items:  # nothing the player needs to know
+            continue
         logo = find_logo(game.name, extra)
         title = (f'<img src="{data_uri(logo)}" alt="{escape(game.name)}">' if logo
                  else f"<span>{escape(game.name)}</span>")
-        lines = "".join(f"<li>{line}</li>" for line in game_lines(game, one, extra.get("labels", {})))
+        lines = "".join(f"<li>{line}</li>" for line in items)
         back = escape(extra.get("background", "#ffffff"))
         cards += f'<article><header style="background:{back}">{title}</header><ul>{lines}</ul></article>'
     style = (GUIDE / "style.css").read_text(encoding="utf-8")

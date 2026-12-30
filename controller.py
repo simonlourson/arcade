@@ -82,26 +82,30 @@ class HoldRule:
     """Pressing `press` `taps` times within `seconds` keeps `button` held,
     until one of the `until` buttons is pressed."""
 
-    def __init__(self, button, taps, seconds, players, press=None, until=()):
+    def __init__(self, button, taps, seconds, players, press=None, until=(), guide=True):
         self.button, self.taps, self.seconds, self.players = button, taps, seconds, players
         self.press = press or button
         self.until = set(until) or {self.press}
+        self.guide = guide  # False: left out of the user guide
 
 
 class RemapRule:
     """Makes the gamepad send another button in place of each listed one."""
 
-    def __init__(self, buttons, players):
+    def __init__(self, buttons, players, mode=None, guide=True):
         self.buttons = buttons  # {button it would send: button it sends instead}
         self.players = players  # {1, 2}: the gamepads it applies to
+        self.mode = mode        # 1 or 2: only in that mode, None: in both
+        self.guide = guide      # False: left out of the user guide
 
 
 class Game:
-    def __init__(self, name, processes, holds, remaps=()):
+    def __init__(self, name, processes, holds, remaps=(), toggle=None):
         self.name = name
         self.processes = processes  # lower-case program names, e.g. "cuphead.exe"
         self.holds = holds
         self.remaps = list(remaps)
+        self.toggle = toggle  # button that switches between modes 1 and 2, or None
 
 
 def check_keys(where, table, allowed):
@@ -111,7 +115,7 @@ def check_keys(where, table, allowed):
 
 
 def load_hold(where, table):
-    check_keys(where, table, ("button", "press", "until", "taps", "seconds", "players"))
+    check_keys(where, table, ("button", "press", "until", "taps", "seconds", "players", "guide"))
     button = table.get("button")
     press = table.get("press", button)
     until = table.get("until", press)
@@ -129,7 +133,15 @@ def load_hold(where, table):
     seconds = table.get("seconds", 1 if taps == 1 else None)
     if type(seconds) not in (int, float) or seconds <= 0:
         raise ValueError(f"{where}.seconds: must be a number above 0")
-    return HoldRule(button, taps, seconds, load_players(where, table), press, until)
+    return HoldRule(button, taps, seconds, load_players(where, table), press, until,
+                    load_guide(where, table))
+
+
+def load_guide(where, table):
+    guide = table.get("guide", True)
+    if not isinstance(guide, bool):
+        raise ValueError(f"{where}.guide: must be true or false")
+    return guide
 
 
 def load_players(where, table):
@@ -142,7 +154,7 @@ def load_players(where, table):
 def load_remap(where, table):
     buttons = {}
     for button, value in table.items():
-        if button == "players":
+        if button in ("players", "mode", "guide"):
             continue
         if not is_button(button):
             raise ValueError(f"{where}: unknown button {button}")
@@ -151,19 +163,35 @@ def load_remap(where, table):
         buttons[button] = value
     if not buttons:
         raise ValueError(f"{where}: lists no buttons to remap")
-    return RemapRule(buttons, load_players(where, table))
+    mode = table.get("mode")
+    if mode is not None and (type(mode) is not int or mode not in (1, 2)):
+        raise ValueError(f"{where}.mode: must be 1 or 2")
+    return RemapRule(buttons, load_players(where, table), mode, load_guide(where, table))
 
 
 def check_remaps(name, remaps):
-    for pad in (1, 2):
+    for pad, mode in ((1, 1), (1, 2), (2, 1), (2, 2)):
         seen = set()
         for remap in remaps:
-            if pad in remap.players:
+            if pad in remap.players and remap.mode in (None, mode):
                 twice = seen & set(remap.buttons)
                 if twice:
                     raise ValueError(f"{name}.remap: {', '.join(sorted(twice))} "
                                      f"remapped twice for player {pad}")
                 seen |= set(remap.buttons)
+
+
+def load_toggle(where, table):
+    """The button of a [game.mode] section, or None without one."""
+    if table is None:
+        return None
+    if not isinstance(table, dict):
+        raise ValueError(f"{where}: must be written [game.mode], with one bracket")
+    check_keys(where, table, ("toggle",))
+    toggle = table.get("toggle")
+    if not isinstance(toggle, str) or not is_button(toggle):
+        raise ValueError(f"{where}.toggle: unknown button {toggle!r}")
+    return toggle
 
 
 def load_games(tables):
@@ -174,7 +202,7 @@ def load_games(tables):
         name = table.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError(f"game {number}: needs a name")
-        check_keys(name, table, ("name", "process", "hold", "remap"))
+        check_keys(name, table, ("name", "process", "hold", "remap", "mode"))
         processes = table.get("process")
         if isinstance(processes, str):
             processes = [processes]
@@ -190,7 +218,10 @@ def load_games(tables):
             raise ValueError(f"{name}.remap: must be written [[game.remap]], with two brackets")
         remaps = [load_remap(f"{name}.remap {i}", r) for i, r in enumerate(remaps, 1)]
         check_remaps(name, remaps)
-        games.append(Game(name, [p.lower() for p in processes], holds, remaps))
+        toggle = load_toggle(f"{name}.mode", table.get("mode"))
+        if toggle is None and any(r.mode for r in remaps):
+            raise ValueError(f"{name}.remap: mode needs a [game.mode] section")
+        games.append(Game(name, [p.lower() for p in processes], holds, remaps, toggle))
     return games
 
 
@@ -210,21 +241,29 @@ def load_swap(table, players, folder):
         raise ValueError("swap.button: must be wired for both players")
     if type(swap.seconds) not in (int, float) or swap.seconds <= 0:
         raise ValueError("swap.seconds: must be a number above 0")
-    if isinstance(swap.sound, str):
-        swap.sound = folder / swap.sound
-        if not swap.sound.is_file():
-            raise ValueError(f"swap.sound: file not found: {swap.sound}")
-    elif not isinstance(swap.sound, bool):
-        raise ValueError('swap.sound: must be true, false or a file like "swap.wav"')
+    swap.sound = load_sound("swap.sound", swap.sound, folder)
     return swap
 
 
+def load_sound(where, sound, folder):
+    """True: a Windows sound, False: none, or the path of a .wav file."""
+    if isinstance(sound, str):
+        path = folder / sound
+        if not path.is_file():
+            raise ValueError(f"{where}: file not found: {path}")
+        return path
+    if not isinstance(sound, bool):
+        raise ValueError(f'{where}: must be true, false or a file like "beep.wav"')
+    return sound
+
+
 class Config:
-    def __init__(self, port, players, games, swap):
+    def __init__(self, port, players, games, swap, mode_sound=False):
         self.port = port        # forced serial port, or None to find the Mega
         self.players = players  # [PlayerConfig] for players 1 and 2
         self.games = games      # [Game]
         self.swap = swap        # SwapConfig, or None to disable swapping
+        self.mode_sound = mode_sound  # played when the mode changes
 
 
 def load_config(path):
@@ -252,7 +291,14 @@ def load_config(path):
     swap = config.get("swap")
     if swap is not None:
         swap = load_swap(swap, players, path.parent)
-    return Config(config.get("port"), players, load_games(config.get("game", [])), swap)
+    games = load_games(config.get("game", []))
+    for game in games:
+        if game.toggle and game.toggle in [p.shift_key for p in players]:
+            raise ValueError(f"{game.name}.mode.toggle: cannot be a shift key")
+    mode = config.get("mode", {"sound": False})
+    check_keys("mode", mode, ("sound",))
+    mode_sound = load_sound("mode.sound", mode.get("sound", True), path.parent)
+    return Config(config.get("port"), players, games, swap, mode_sound)
 
 
 def pressed_buttons(state, masks):
@@ -332,6 +378,7 @@ class Player:
         self.rules = []       # HoldRules of the game being played
         self.remap = {}       # {button: button sent instead} for that game
         self.sent = set()     # buttons the gamepad has now
+        self.toggle = None    # button that switches the game's mode
         self.reset()
 
     def set_rules(self, rules, now, remap=None):
@@ -363,6 +410,8 @@ class Player:
             self.sent = set()
 
     def update(self, state, now):
+        """Returns True if the mode toggle was just pressed."""
+        toggled = False
         held = pressed_buttons(state, self.config.masks)
         shift = self.config.shift_key
         shifting = shift in held
@@ -375,13 +424,18 @@ class Player:
             value = self.config.shifted.get(button) if shifting else None
             if value:
                 self.shift_used = True
-            self.sending[button] = value or button
+            value = value or button
+            if value == self.toggle:
+                toggled = True  # the toggle itself is not sent to the game
+            else:
+                self.sending[button] = value
         for button in self.held - held:
             self.sending.pop(button, None)
         if shift in self.held and not shifting and not self.shift_used:
             self.tap_until = now + TAP_S
         self.held = held
         self.flush(now)
+        return toggled
 
     def flush(self, now):
         """Send the buttons if they changed, and end a finished tap."""
@@ -398,10 +452,12 @@ class Player:
 
 
 class Players:
-    def __init__(self, configs, outputs, swap=None, on_swap=None):
+    def __init__(self, configs, outputs, swap=None, on_swap=None, on_mode=None):
         self.players = [Player(c, o, pad)
                         for pad, (c, o) in enumerate(zip(configs, outputs), 1)]
         self.game = None
+        self.mode = 1             # 1 or 2, the same for both players
+        self.on_mode = on_mode    # called after a mode change
         self.swap = swap          # SwapConfig or None
         self.on_swap = on_swap    # called after a swap, e.g. to play a sound
         self.swap_since = None    # when both swap buttons were pressed
@@ -413,23 +469,36 @@ class Players:
     def remap_for(self, pad):
         remap = {}
         for rule in self.game.remaps if self.game else []:
-            if pad in rule.players:
+            if pad in rule.players and rule.mode in (None, self.mode):
                 remap.update(rule.buttons)
         return remap
+
+    def apply_rules(self, player, now):
+        player.toggle = self.game.toggle if self.game else None
+        player.set_rules(self.rules_for(player.pad), now, self.remap_for(player.pad))
 
     def set_game(self, game, now):
         """Use a game's rules, or none. Returns True if the game changed."""
         if game is self.game:
             return False
         self.game = game
+        self.mode = 1
         for player in self.players:
-            player.set_rules(self.rules_for(player.pad), now, self.remap_for(player.pad))
+            self.apply_rules(player, now)
         return True
 
     def update(self, state, now):
         for player in self.players:
-            player.update(state, now)
+            if player.update(state, now):
+                self.toggle_mode(now)
         self.check_swap(state, now)
+
+    def toggle_mode(self, now):
+        self.mode = 3 - self.mode
+        for player in self.players:
+            self.apply_rules(player, now)
+        if self.on_mode:
+            self.on_mode(self.mode)
 
     def check_swap(self, state, now):
         if self.swap is None or len(self.players) != 2:
@@ -456,7 +525,7 @@ class Players:
         for player in self.players:
             player.ignore_held()
             player.sent = set()
-            player.set_rules(self.rules_for(player.pad), now, self.remap_for(player.pad))
+            self.apply_rules(player, now)
         if self.on_swap:
             self.on_swap(self.players)
 
@@ -558,6 +627,13 @@ def announce_swap(sound):
     return on_swap
 
 
+def announce_mode(sound):
+    def on_mode(mode):
+        print(f"Mode {mode}", flush=True)
+        play_sound(sound)
+    return on_mode
+
+
 def make_outputs(print_only):
     if print_only:
         return [PrintOutput(1), PrintOutput(2)]
@@ -581,7 +657,8 @@ def main():
     except (OSError, ValueError) as error:
         sys.exit(f"Problem in {args.config}: {error}")
     on_swap = announce_swap(config.swap.sound) if config.swap else None
-    players = Players(config.players, make_outputs(args.print_only), config.swap, on_swap)
+    players = Players(config.players, make_outputs(args.print_only), config.swap, on_swap,
+                      announce_mode(config.mode_sound))
     detector = GameDetector(config.games)
     if config.games:
         detector.start()

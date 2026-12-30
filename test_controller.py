@@ -168,8 +168,9 @@ class GameConfigTest(unittest.TestCase):
         games = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).games
         kingdom = controller.find_game(games, {"kingdomtwocrowns.exe"})
         self.assertEqual(kingdom.name, "Kingdom Two Crowns")
-        self.assertEqual((kingdom.remaps[1].buttons, kingdom.remaps[1].players),
-                         ({"DOWN": "NONE", "LS_DOWN": "NONE"}, {1}))
+        down = kingdom.remaps[1]
+        self.assertEqual((down.buttons, down.players, down.mode), ({"DOWN": "NONE"}, {1, 2}, 2))
+        self.assertEqual(kingdom.toggle, "LS_DOWN")
         remap = kingdom.remaps[0]
         self.assertEqual((remap.buttons, remap.players), ({"LB": "LT", "RB": "LB"}, {1, 2}))
         self.assertEqual([(h.button, h.press, h.until, h.taps) for h in kingdom.holds],
@@ -183,6 +184,13 @@ class GameConfigTest(unittest.TestCase):
                           '[[game.remap]]\nA = "LT"\nplayers = [1]')
         self.assertEqual([(r.buttons, r.players) for r in games[0].remaps],
                          [({"X": "Y"}, {1, 2}), ({"A": "B"}, {2}), ({"A": "LT"}, {1})])
+
+    def test_rules_can_be_left_out_of_the_guide(self):
+        game = self.load('[[game]]\nname = "G"\nprocess = "G.exe"\n'
+                         '[[game.remap]]\nX = "Y"\nguide = false\n'
+                         '[[game.hold]]\nbutton = "A"\ntaps = 1')[0]
+        self.assertEqual((game.remaps[0].guide, game.holds[0].guide), (False, True))
+        self.assertEqual(game.remaps[0].buttons, {"X": "Y"})
 
     def test_games_are_optional(self):
         self.assertEqual(self.load("[player1]\nA = 22"), [])
@@ -213,13 +221,22 @@ class GameConfigTest(unittest.TestCase):
                      hold.replace("seconds = 1.5", "seconds = 0"),
                      hold + "players = [3]",
                      hold + "turbo = true",
+                     hold + "guide = 0",
                      game + '[game.remap]\nX = "Y"',          # one bracket
                      game + '[[game.remap]]\nFIRE = "Y"',
                      game + '[[game.remap]]\nX = "FIRE"',
                      game + '[[game.remap]]\nX = 3',
                      game + '[[game.remap]]\nplayers = [1]',  # no buttons
                      game + '[[game.remap]]\nX = "Y"\nplayers = [3]',
-                     game + '[[game.remap]]\nX = "Y"\n[[game.remap]]\nX = "A"\nplayers = [2]'):
+                     game + '[[game.remap]]\nX = "Y"\n[[game.remap]]\nX = "A"\nplayers = [2]',
+                     game + '[[game.remap]]\nX = "Y"\nmode = 2',        # no [game.mode]
+                     game + '[game.mode]\n',                            # no toggle
+                     game + '[game.mode]\ntoggle = "FIRE"',
+                     game + '[game.mode]\ntoggle = "X"\nplayers = [1]',
+                     game + '[[game.mode]]\ntoggle = "X"',
+                     game + '[game.mode]\ntoggle = "X"\n[[game.remap]]\nA = "B"\nmode = 3',
+                     game + '[game.mode]\ntoggle = "X"\n[[game.remap]]\nA = "B"\n'
+                            '[[game.remap]]\nA = "Y"\nmode = 2'):
             with self.assertRaises(ValueError, msg=text):
                 self.load(text)
 
@@ -414,6 +431,63 @@ class RemapTest(unittest.TestCase):
         self.assertEqual(outputs[0].sent[-1], {"A"})
 
 
+class ModeTest(unittest.TestCase):
+    def setUp(self):
+        config = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        self.one, self.two = (p.masks for p in config.players)
+        self.outputs = [FakeOutput(), FakeOutput()]
+        self.modes = []
+        self.group = controller.Players(config.players, self.outputs, config.swap,
+                                        on_mode=self.modes.append)
+        self.kingdom = controller.find_game(config.games, {"kingdomtwocrowns.exe"})
+        self.group.set_game(self.kingdom, 0)
+
+    def press(self, masks, *buttons):
+        """Press these together. Returns what each gamepad has, then releases."""
+        self.group.update(sum(masks[b] for b in buttons), 1)
+        sent = [o.sent[-1] if o.sent else set() for o in self.outputs]
+        self.group.update(0, 1)
+        self.group.flush(10)
+        return sent
+
+    def test_either_player_switches_both(self):
+        self.assertEqual(self.press(self.one, "DOWN"), [{"DOWN"}, set()])
+        self.assertEqual(self.press(self.two, "BACK", "DOWN"), [set(), set()])  # not sent
+        self.assertEqual(self.press(self.one, "DOWN"), [set(), set()])
+        self.assertEqual(self.press(self.two, "DOWN"), [set(), set()])
+        self.press(self.one, "BACK", "DOWN")
+        self.assertEqual(self.press(self.two, "DOWN"), [set(), {"DOWN"}])
+        self.assertEqual(self.modes, [2, 1])
+
+    def test_switches_again_while_back_stays_held(self):
+        back, down = self.one["BACK"], self.one["DOWN"]
+        for state in (back, back | down, back, back | down, 0):
+            self.group.update(state, 1)
+        self.group.flush(10)
+        self.assertEqual(self.modes, [2, 1])
+        self.assertEqual(self.outputs[0].sent, [])  # not even a BACK tap
+
+    def test_switching_releases_a_walk_lock(self):
+        self.press(self.one, "BACK", "LEFT")
+        self.assertEqual(self.outputs[0].sent[-1], {"LEFT"})
+        self.press(self.two, "BACK", "DOWN")
+        self.assertEqual(self.outputs[0].sent[-1], set())
+
+    def test_leaving_the_game_returns_to_mode_1(self):
+        self.press(self.one, "BACK", "DOWN")
+        self.group.set_game(None, 1)
+        self.assertEqual(self.press(self.one, "BACK", "DOWN")[0], {"LS_DOWN"})
+        self.group.set_game(self.kingdom, 1)
+        self.assertEqual(self.press(self.one, "DOWN")[0], {"DOWN"})
+
+    def test_mode_survives_a_lost_board_and_a_swap(self):
+        self.press(self.one, "BACK", "DOWN")
+        self.group.reset()
+        self.group.swap_pads(1)
+        self.assertEqual(self.press(self.one, "DOWN"), [set(), set()])
+        self.assertEqual(self.group.mode, 2)
+
+
 START1, START2, A1 = 1, 2, 4  # bits of the Mega's state in the swap tests
 
 
@@ -484,7 +558,7 @@ class SwapTest(unittest.TestCase):
 
     def test_config(self):
         swap = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).swap
-        self.assertEqual((swap.button, swap.seconds, swap.sound), ("START", 3, True))
+        self.assertEqual((swap.button, swap.seconds, swap.sound.name), ("START", 3, "swap.wav"))
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "swap.wav").write_bytes(b"")
             pins = "[player1]\nSTART = 22\n[player2]\nSTART = 23\n"
