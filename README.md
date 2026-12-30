@@ -87,12 +87,15 @@ the Shadows does the same with A.
 A game can also remap or disable buttons. In Kingdom Two Crowns, LB sends LT and RB sends
 LB. BACK + left, pressed once, keeps LEFT held until you press right (with or
 without BACK), and the same the other way round.
-In Blasphemous, BACK + stick is the right analog stick.
 In Overcooked, the stick moves the analog stick, and BACK + stick is the D-pad.
 
 A game can have two modes, shared by both players. It starts in mode 1, and a
 voice says when the mode changes. In Kingdom Two Crowns, BACK + down on either
 side switches between mode 1, for the menus, and mode 2, where down does nothing.
+
+Blasphemous and Dead Cells are single player, so one player gets the whole
+cabinet: the right side's stick is the right analog stick, and its LB and RB are
+LT and RT. Its other buttons do nothing, and swapping sides is off.
 
 Games and macros are set in `[[game]]` sections at the end of `arcade.toml`,
 where comments explain the settings. Restart `controller.py` after a change.

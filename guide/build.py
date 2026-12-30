@@ -92,8 +92,21 @@ def hold_text(rule, player, remap, labels):
     return f"{start} {stop}"
 
 
+def solo_line(solo):
+    """What the right side of the cabinet does in a single player game."""
+    buttons, parts = dict(solo), []
+    if all(buttons.get(d) == f"RS_{d}" for d in DIRECTIONS):
+        for d in DIRECTIONS:
+            del buttons[d]
+        parts.append(f"stick = {icon('RSTICK')}")
+    parts += [f"{icon(old)} = {icon(new)}" for old, new in buttons.items()]
+    return f"One player, whole cabinet. Right side: {', '.join(parts)}"
+
+
 def game_lines(game, player, labels):
     remap, lines = {}, []
+    if game.solo:
+        lines.append(solo_line(game.solo))
     if game.toggle:
         lines.append(f"{press_html(game.toggle, player, {})} switches between mode 1 "
                      "(at the start) and mode 2")

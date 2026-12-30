@@ -27,6 +27,10 @@
 # players = [1] or players = [2]. [[game.hold]] names the remapped button.
 # X = "NONE" disables a button.
 #
+# [game.solo] is for single player games: both sides drive gamepad 1. The left
+# side works as usual, and each player2 button listed sends the given button.
+# The other player2 buttons do nothing, and swapping sides is off.
+#
 # guide = false in a [[game.remap]] or [[game.hold]] leaves it out of the printed
 # user guide, for changes the player does not notice. A game with nothing left to
 # show gets no card.
@@ -167,8 +171,22 @@ LS_RIGHT = "RIGHT"
 name = "Blasphemous"
 process = "Blasphemous.exe"
 
-[[game.remap]]  # BACK + stick is the right analog stick
-LS_UP = "RS_UP"
-LS_DOWN = "RS_DOWN"
-LS_LEFT = "RS_LEFT"
-LS_RIGHT = "RS_RIGHT"
+[game.solo]  # the right stick, LB and RB of the cabinet's right side
+UP = "RS_UP"
+DOWN = "RS_DOWN"
+LEFT = "RS_LEFT"
+RIGHT = "RS_RIGHT"
+LB = "LT"
+RB = "RT"
+
+[[game]]
+name = "Dead Cells"
+process = "deadcells.exe"
+
+[game.solo]  # the right stick, LB and RB of the cabinet's right side
+UP = "RS_UP"
+DOWN = "RS_DOWN"
+LEFT = "RS_LEFT"
+RIGHT = "RS_RIGHT"
+LB = "LT"
+RB = "RT"

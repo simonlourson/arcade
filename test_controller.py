@@ -488,6 +488,88 @@ class ModeTest(unittest.TestCase):
         self.assertEqual(self.group.mode, 2)
 
 
+class SoloTest(unittest.TestCase):
+    def setUp(self):
+        config = controller.load_config(Path(controller.__file__).with_name("arcade.toml"))
+        self.one, self.two = (p.masks for p in config.players)
+        self.outputs = [FakeOutput(), FakeOutput()]
+        self.group = controller.Players(config.players, self.outputs, config.swap)
+        self.games = config.games
+        self.game = controller.find_game(config.games, {"deadcells.exe"})
+
+    def hold(self, one=(), two=(), now=1):
+        """Hold exactly these buttons. Returns what each gamepad has."""
+        state = sum(self.one[b] for b in one) | sum(self.two[b] for b in two)
+        self.group.update(state, now)
+        return [o.sent[-1] if o.sent else set() for o in self.outputs]
+
+    def test_both_single_player_games_are_configured(self):
+        for process in ("blasphemous.exe", "deadcells.exe"):
+            game = controller.find_game(self.games, {process})
+            self.assertEqual((game.solo["UP"], game.solo["LB"], game.remaps), ("RS_UP", "LT", []))
+
+    def test_both_sides_drive_gamepad_1(self):
+        self.group.set_game(self.game, 0)
+        self.assertEqual(self.hold(one=["A"], two=["UP", "LB"]), [{"A", "RS_UP", "LT"}, set()])
+        self.assertEqual(self.hold(two=["RB"]), [{"RT"}, set()])
+        self.assertEqual(self.hold(), [set(), set()])
+
+    def test_the_same_button_from_both_sides_stays_held(self):
+        self.group.set_game(self.game, 0)
+        self.hold(one=["BACK", "RB"], two=["RB"])              # RT from each side
+        self.assertEqual(self.hold(two=["RB"]), [{"RT"}, set()])
+
+    def test_other_right_side_buttons_do_nothing(self):
+        self.group.set_game(self.game, 0)
+        self.assertEqual(self.hold(two=["A", "START", "BACK"]), [set(), set()])
+        self.hold(now=2)
+        self.group.flush(10)
+        self.assertEqual(self.outputs[1].sent[-1:], [set()])
+        self.assertFalse(any(self.outputs[0].sent))
+
+    def test_held_buttons_are_ignored_when_the_game_starts_and_closes(self):
+        self.hold(two=["LB", "A"])
+        self.group.set_game(self.game, 1)
+        self.assertEqual(self.hold(two=["LB", "A"]), [set(), set()])
+        self.hold()
+        self.hold(two=["UP", "A"])
+        self.group.set_game(None, 2)
+        self.assertEqual(self.hold(two=["UP", "A"]), [set(), set()])
+        self.hold()
+        self.assertEqual(self.hold(two=["UP", "A"]), [set(), {"UP", "A"}])
+
+    def test_left_side_is_main_after_a_swap_which_comes_back(self):
+        self.group.swap_pads(0)
+        self.group.set_game(self.game, 0)
+        self.assertEqual(self.hold(one=["A"], two=["LB"]), [{"A", "LT"}, set()])
+        self.hold()
+        self.group.set_game(None, 1)
+        self.assertEqual(self.hold(one=["A"]), [set(), {"A"}])
+
+    def test_swapping_is_off(self):
+        self.group.set_game(self.game, 0)
+        for t in (0, 5):
+            self.hold(one=["START"], two=["START"], now=t)
+        self.assertEqual([p.pad for p in self.group.players][0], 1)
+        self.assertEqual(self.outputs[0].sent[-1], {"START"})
+
+    def test_losing_the_board_releases(self):
+        self.group.set_game(self.game, 0)
+        self.hold(one=["A"], two=["LB"])
+        self.group.reset()
+        self.assertEqual(self.outputs[0].sent[-1], set())
+
+    def test_bad_solo_sections_are_rejected(self):
+        game = '[player2]\nA = 23\n[[game]]\nname = "G"\nprocess = "G.exe"\n'
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.toml"
+            for text in ("[game.solo]\n", '[game.solo]\nA = "FIRE"', '[game.solo]\nB = "A"',
+                         '[[game.solo]]\nA = "B"'):
+                path.write_text(game + text)
+                with self.assertRaises(ValueError, msg=text):
+                    controller.load_config(path)
+
+
 START1, START2, A1 = 1, 2, 4  # bits of the Mega's state in the swap tests
 
 

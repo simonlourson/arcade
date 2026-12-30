@@ -100,12 +100,14 @@ class RemapRule:
 
 
 class Game:
-    def __init__(self, name, processes, holds, remaps=(), toggle=None):
+    def __init__(self, name, processes, holds, remaps=(), toggle=None, solo=None):
         self.name = name
         self.processes = processes  # lower-case program names, e.g. "cuphead.exe"
         self.holds = holds
         self.remaps = list(remaps)
         self.toggle = toggle  # button that switches between modes 1 and 2, or None
+        # Single player: {right side button: button it sends to gamepad 1}, or None
+        self.solo = solo
 
 
 def check_keys(where, table, allowed):
@@ -194,6 +196,18 @@ def load_toggle(where, table):
     return toggle
 
 
+def load_solo(where, table):
+    """The buttons of a [game.solo] section, or None without one."""
+    if table is None:
+        return None
+    if not isinstance(table, dict) or not table:
+        raise ValueError(f"{where}: must be written [game.solo], and list buttons")
+    for button, value in table.items():
+        if not isinstance(value, str) or not is_button(value):
+            raise ValueError(f"{where}.{button}: unknown button {value!r}")
+    return dict(table)
+
+
 def load_games(tables):
     if not isinstance(tables, list):
         raise ValueError("games must be written [[game]], with two brackets")
@@ -202,7 +216,7 @@ def load_games(tables):
         name = table.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError(f"game {number}: needs a name")
-        check_keys(name, table, ("name", "process", "hold", "remap", "mode"))
+        check_keys(name, table, ("name", "process", "hold", "remap", "mode", "solo"))
         processes = table.get("process")
         if isinstance(processes, str):
             processes = [processes]
@@ -221,7 +235,8 @@ def load_games(tables):
         toggle = load_toggle(f"{name}.mode", table.get("mode"))
         if toggle is None and any(r.mode for r in remaps):
             raise ValueError(f"{name}.remap: mode needs a [game.mode] section")
-        games.append(Game(name, [p.lower() for p in processes], holds, remaps, toggle))
+        solo = load_solo(f"{name}.solo", table.get("solo"))
+        games.append(Game(name, [p.lower() for p in processes], holds, remaps, toggle, solo))
     return games
 
 
@@ -295,6 +310,10 @@ def load_config(path):
     for game in games:
         if game.toggle and game.toggle in [p.shift_key for p in players]:
             raise ValueError(f"{game.name}.mode.toggle: cannot be a shift key")
+        unwired = set(game.solo or ()) - set(players[1].masks)
+        if unwired:
+            raise ValueError(f"{game.name}.solo: not one of player2's buttons: "
+                             f"{', '.join(sorted(unwired))}")
     mode = config.get("mode", {"sound": False})
     check_keys("mode", mode, ("sound",))
     mode_sound = load_sound("mode.sound", mode.get("sound", True), path.parent)
@@ -336,6 +355,37 @@ class GamepadOutput:
         self.pad.left_joystick(*(axis * STICK_MAX for axis in sticks["LS"]))
         self.pad.right_joystick(*(axis * STICK_MAX for axis in sticks["RS"]))
         self.pad.update()
+
+
+class SharedOutput:
+    """Lets both sides drive one gamepad: it gets the buttons of either."""
+
+    def __init__(self, output):
+        self.output = output
+        self.parts = []
+        self.sent = set()
+
+    def part(self):
+        """A new output for one side."""
+        part = OutputPart(self)
+        self.parts.append(part)
+        return part
+
+    def update(self):
+        buttons = set().union(*(part.buttons for part in self.parts))
+        if buttons != self.sent:
+            self.output.send(buttons)
+            self.sent = buttons
+
+
+class OutputPart:
+    def __init__(self, shared):
+        self.shared = shared
+        self.buttons = set()
+
+    def send(self, buttons):
+        self.buttons = set(buttons)
+        self.shared.update()
 
 
 class Hold:
@@ -458,6 +508,8 @@ class Players:
         self.game = None
         self.mode = 1             # 1 or 2, the same for both players
         self.on_mode = on_mode    # called after a mode change
+        self.state = 0            # the board's last message
+        self.normal = None        # what to restore after a single player game
         self.swap = swap          # SwapConfig or None
         self.on_swap = on_swap    # called after a swap, e.g. to play a sound
         self.swap_since = None    # when both swap buttons were pressed
@@ -474,6 +526,10 @@ class Players:
         return remap
 
     def apply_rules(self, player, now):
+        if self.normal and player is self.players[1]:
+            player.toggle = None
+            player.set_rules([], now, self.game.solo)
+            return
         player.toggle = self.game.toggle if self.game else None
         player.set_rules(self.rules_for(player.pad), now, self.remap_for(player.pad))
 
@@ -481,13 +537,43 @@ class Players:
         """Use a game's rules, or none. Returns True if the game changed."""
         if game is self.game:
             return False
+        if self.normal:
+            self.leave_solo()
         self.game = game
         self.mode = 1
+        if game and game.solo:
+            self.enter_solo(game.solo)
         for player in self.players:
             self.apply_rules(player, now)
         return True
 
+    def release(self):
+        """Release both gamepads, and ignore the buttons held now."""
+        for player in self.players:
+            player.output.send(set())
+            player.ignore_held()
+            player.sent = set()
+
+    def enter_solo(self, solo):
+        """Both sides drive gamepad 1, the right one with the `solo` buttons only.
+        The left side is the main one, even if the sides were swapped."""
+        self.release()
+        one, two = self.players
+        self.normal = (one.output, one.pad, two.output, two.pad, two.config)
+        shared = SharedOutput(one.output if one.pad == 1 else two.output)
+        one.output, one.pad, two.output = shared.part(), 1, shared.part()
+        two.config = PlayerConfig({b: two.config.masks[b] for b in solo})
+        two.held = pressed_buttons(self.state, two.config.masks)
+
+    def leave_solo(self):
+        self.release()
+        one, two = self.players
+        one.output, one.pad, two.output, two.pad, two.config = self.normal
+        self.normal = None
+        two.held = pressed_buttons(self.state, two.config.masks)
+
     def update(self, state, now):
+        self.state = state
         for player in self.players:
             if player.update(state, now):
                 self.toggle_mode(now)
@@ -501,7 +587,7 @@ class Players:
             self.on_mode(self.mode)
 
     def check_swap(self, state, now):
-        if self.swap is None or len(self.players) != 2:
+        if self.swap is None or len(self.players) != 2 or self.normal:
             return
         if not all(state & p.config.masks[self.swap.button] for p in self.players):
             self.swap_since = None
@@ -534,6 +620,7 @@ class Players:
             player.flush(now)
 
     def reset(self):
+        self.state = 0
         self.swap_since = None
         for player in self.players:
             player.reset()

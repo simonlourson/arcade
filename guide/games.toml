@@ -5,16 +5,25 @@
 
 ["Cuphead"]
 labels = { Y = "firing" }
+background = "#ecc46d"
 
 ["Raptor: Call of the Shadows"]
 steam = 336060  # 2015 Edition; 358360 is the 1994 Classic Edition
 labels = { A = "firing" }
+background = "#b4ac9c"
 
 ["Kingdom Two Crowns"]
 labels = { LEFT = "walking left", RIGHT = "walking right" }
+background = "#9ecbff"
 
 ["Overcooked"]
 steam = 448510
+background = "#f19216"
 
 ["Blasphemous"]
 steam = 774361
+background = "#4c31ad"
+
+["Dead Cells"]
+steam = 588650
+background = "#640f0f"
