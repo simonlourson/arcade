@@ -33,9 +33,9 @@ small .icon[alt="LB"], small .icon[alt="RB"] { height: 2.25mm; }
 .menu .cap .icon { height: 6.5mm; }
 .combos { columns: 3; margin: 1mm 0; padding: 0; list-style: none; }
 .combos li { margin-bottom: 1mm; }
-article { border: .4mm solid #bbb; border-radius: 3mm; overflow: hidden; margin-bottom: 6mm; break-inside: avoid; }
-article header { border-bottom: .4mm solid #ddd; height: 36mm; display: flex; align-items: center; justify-content: center; }
-article header img { width: 130mm; height: 32mm; object-fit: contain; }
+article { border: .4mm solid #bbb; border-radius: 3mm; overflow: hidden; margin-bottom: 4mm; break-inside: avoid; }
+article header { border-bottom: .4mm solid #ddd; height: 26mm; display: flex; align-items: center; justify-content: center; }
+article header img { width: 130mm; height: 22mm; object-fit: contain; }
 article header span { color: #1c1c1c; font-size: 22pt; font-weight: bold; }
 article ul { font-size: 12pt; margin: 3mm 0; }
 article li { margin-bottom: 2mm; }

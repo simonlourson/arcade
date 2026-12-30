@@ -168,6 +168,8 @@ class GameConfigTest(unittest.TestCase):
         games = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).games
         kingdom = controller.find_game(games, {"kingdomtwocrowns.exe"})
         self.assertEqual(kingdom.name, "Kingdom Two Crowns")
+        self.assertEqual((kingdom.remaps[1].buttons, kingdom.remaps[1].players),
+                         ({"DOWN": "NONE", "LS_DOWN": "NONE"}, {1}))
         remap = kingdom.remaps[0]
         self.assertEqual((remap.buttons, remap.players), ({"LB": "LT", "RB": "LB"}, {1, 2}))
         self.assertEqual([(h.button, h.press, h.until, h.taps) for h in kingdom.holds],
@@ -522,6 +524,9 @@ class FakePad:
     def left_joystick(self, x, y):
         self.stick = (x, y)
 
+    def right_joystick(self, x, y):
+        self.right_stick = (x, y)
+
     def update(self):
         pass
 
@@ -549,6 +554,12 @@ class GamepadOutputTest(unittest.TestCase):
         self.assertEqual(self.send({"LS_DOWN", "LS_LEFT"}), (set(), (0, 0), (-full, -full)))
         self.assertEqual(self.send({"LS_LEFT", "LS_RIGHT", "LS"}), ({"LEFT_THUMB"}, (0, 0), (0, 0)))
         self.assertEqual(self.send(set()), (set(), (0, 0), (0, 0)))
+
+    def test_right_stick(self):
+        output = controller.GamepadOutput(FakeVgamepad)
+        output.send({"RS_UP", "RS_LEFT"})
+        full = controller.STICK_MAX
+        self.assertEqual((output.pad.stick, output.pad.right_stick), ((0, 0), (-full, full)))
 
     def test_shifted_directions_move_the_stick(self):
         configs = controller.load_config(Path(controller.__file__).with_name("arcade.toml")).players

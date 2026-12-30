@@ -1,7 +1,7 @@
 # Which Mega pin (22 to 45) drives which Xbox button.
 # Buttons: UP DOWN LEFT RIGHT A B X Y LB RB LT RT START BACK LS RS GUIDE
 # LS and RS are the stick clicks. LS_UP LS_DOWN LS_LEFT LS_RIGHT push the left
-# stick fully in that direction.
+# stick fully in that direction, and RS_UP and so on the right stick.
 # Restart controller.py after a change.
 #
 # [playerN.shift] makes one button a shift key, like the IPAC's: holding it
@@ -25,6 +25,7 @@
 # what the shifted LB sends. Each button is remapped once: with LB = "LT" and
 # RB = "LB", RB sends LB, not LT. It applies to both players unless you add
 # players = [1] or players = [2]. [[game.hold]] names the remapped button.
+# X = "NONE" disables a button.
 
 # Uncomment to force a port instead of finding the Mega automatically.
 # port = "COM8"
@@ -116,6 +117,11 @@ process = "KingdomTwoCrowns.exe"
 LB = "LT"
 RB = "LB"
 
+[[game.remap]]  # player 1 has no down, with or without BACK
+DOWN = "NONE"
+LS_DOWN = "NONE"
+players = [1]
+
 [[game.hold]]  # BACK + left once keeps walking left, until right is pressed
 button = "LEFT"
 press = "LS_LEFT"
@@ -127,3 +133,27 @@ button = "RIGHT"
 press = "LS_RIGHT"
 until = ["LEFT", "LS_LEFT"]
 taps = 1
+
+[[game]]
+name = "Overcooked"
+process = "Overcooked.exe"
+
+[[game.remap]]  # the stick is the analog stick, and BACK + stick the D-pad
+UP = "LS_UP"
+DOWN = "LS_DOWN"
+LEFT = "LS_LEFT"
+RIGHT = "LS_RIGHT"
+LS_UP = "UP"
+LS_DOWN = "DOWN"
+LS_LEFT = "LEFT"
+LS_RIGHT = "RIGHT"
+
+[[game]]
+name = "Blasphemous"
+process = "Blasphemous.exe"
+
+[[game.remap]]  # BACK + stick is the right analog stick
+LS_UP = "RS_UP"
+LS_DOWN = "RS_DOWN"
+LS_LEFT = "RS_LEFT"
+LS_RIGHT = "RS_RIGHT"

@@ -12,3 +12,9 @@ labels = { A = "firing" }
 
 ["Kingdom Two Crowns"]
 labels = { LEFT = "walking left", RIGHT = "walking right" }
+
+["Overcooked"]
+steam = 448510
+
+["Blasphemous"]
+steam = 774361

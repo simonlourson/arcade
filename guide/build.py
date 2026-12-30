@@ -35,8 +35,8 @@ def data_uri(path):
 
 
 def icon(name, cls="icon"):
-    if name.startswith("LS_"):  # the stick icon, then the direction
-        return f"{icon('LSTICK', cls)} {icon('ARROW_' + name[3:], cls)}"
+    if name.startswith(("LS_", "RS_")):  # the stick icon, then the direction
+        return f"{icon(name[0] + 'STICK', cls)} {icon('ARROW_' + name[3:], cls)}"
     path = ASSETS / "buttons" / f"{name}.svg"
     if not path.is_file():
         return f"<b>{escape(name)}</b>"
@@ -97,7 +97,24 @@ def game_lines(game, player, labels):
     for rule in game.remaps:
         remap.update(rule.buttons)
         who = f" (player {min(rule.players)} only)" if len(rule.players) == 1 else ""
-        lines += [f"{icon(old)} now sends {icon(new)}{who}" for old, new in rule.buttons.items()]
+        buttons = dict(rule.buttons)
+        # The stick and D-pad trading places is one line, not eight.
+        if all(buttons.get(d) == f"LS_{d}" and buttons.get(f"LS_{d}") == d for d in DIRECTIONS):
+            for d in DIRECTIONS:
+                del buttons[d], buttons[f"LS_{d}"]
+            lines.append(f"The stick is now the {icon('LSTICK')}, and with "
+                         f"{icon(player.shift_key)} the D-pad{who}")
+        # So is the shifted stick moving to the right stick.
+        if all(buttons.get(f"LS_{d}") == f"RS_{d}" for d in DIRECTIONS):
+            for d in DIRECTIONS:
+                del buttons[f"LS_{d}"]
+            lines.append(f"{icon(player.shift_key)} + stick is now the {icon('RSTICK')}{who}")
+        # A direction disabled with and without the shift key is one line.
+        for d in DIRECTIONS:
+            if buttons.get(d) == buttons.get(f"LS_{d}") == "NONE":
+                del buttons[f"LS_{d}"]
+        lines += [f"{icon(old)} does nothing{who}" if new == "NONE" else
+                  f"{icon(old)} now sends {icon(new)}{who}" for old, new in buttons.items()]
     return lines + [hold_text(r, player, remap, labels) for r in game.holds]
 
 

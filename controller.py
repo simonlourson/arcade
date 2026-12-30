@@ -32,9 +32,13 @@ XUSB_NAMES = {
     "START": "START", "BACK": "BACK", "GUIDE": "GUIDE",
 }
 TRIGGERS = ("LT", "RT")
-# Push the left stick fully in one direction. Opposite directions cancel out.
-STICK = {"LS_UP": (0, 1), "LS_DOWN": (0, -1), "LS_LEFT": (-1, 0), "LS_RIGHT": (1, 0)}
+# Push the left (LS_) or right (RS_) stick fully in one direction. Opposite
+# directions cancel out.
+DIRECTIONS = {"UP": (0, 1), "DOWN": (0, -1), "LEFT": (-1, 0), "RIGHT": (1, 0)}
+STICK = {f"{stick}_{name}": (stick, step)
+         for stick in ("LS", "RS") for name, step in DIRECTIONS.items()}
 STICK_MAX = 32767
+NOTHING = "NONE"  # remap a button to this to disable it
 MESSAGE = re.compile(rb"S([0-9A-F]{6})\r?\n")
 
 
@@ -142,7 +146,7 @@ def load_remap(where, table):
             continue
         if not is_button(button):
             raise ValueError(f"{where}: unknown button {button}")
-        if not isinstance(value, str) or not is_button(value):
+        if not isinstance(value, str) or not (is_button(value) or value == NOTHING):
             raise ValueError(f"{where}.{button}: unknown button {value!r}")
         buttons[button] = value
     if not buttons:
@@ -273,16 +277,18 @@ class GamepadOutput:
 
     def send(self, buttons):
         self.pad.reset()
-        x = y = 0
+        sticks = {"LS": [0, 0], "RS": [0, 0]}
         for button in buttons:
             if button in self.codes:
                 self.pad.press_button(self.codes[button])
             elif button in STICK:
-                dx, dy = STICK[button]
-                x, y = x + dx, y + dy
+                stick, (dx, dy) = STICK[button]
+                sticks[stick][0] += dx
+                sticks[stick][1] += dy
         self.pad.left_trigger(255 if "LT" in buttons else 0)
         self.pad.right_trigger(255 if "RT" in buttons else 0)
-        self.pad.left_joystick(x * STICK_MAX, y * STICK_MAX)
+        self.pad.left_joystick(*(axis * STICK_MAX for axis in sticks["LS"]))
+        self.pad.right_joystick(*(axis * STICK_MAX for axis in sticks["RS"]))
         self.pad.update()
 
 
@@ -383,7 +389,7 @@ class Player:
         if now < self.tap_until:
             buttons.add(self.config.shift_key)
         # Each button is remapped once: with LB = "LT" and RB = "LB", RB sends LB.
-        buttons = {self.remap.get(button, button) for button in buttons}
+        buttons = {self.remap.get(button, button) for button in buttons} - {NOTHING}
         # Every rule sees the real presses, not what other rules keep held.
         buttons |= {hold.rule.button for hold in self.holds if hold.update(buttons, now)}
         if buttons != self.sent:
